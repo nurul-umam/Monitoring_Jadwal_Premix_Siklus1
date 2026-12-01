@@ -98,8 +98,11 @@
             <div class="flex flex-wrap items-center gap-2 mb-1">
               <span class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2 py-0.5 rounded tracking-wide">LIQUID J2</span>
               <span class="bg-slate-700 text-sky-300 text-[11px] font-bold px-2 py-0.5 rounded tracking-wide">OPERATOR</span>
+              <span id="syncBadge" class="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5">
+                <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                <span id="syncLabel">Live Cloud Sync</span>
+              </span>
               <span class="text-xs text-slate-400 flex items-center gap-1.5">
-                <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                 Update: <strong id="clockDisplay" class="text-slate-200 font-medium tabular-nums">--</strong>
               </span>
             </div>
@@ -279,19 +282,24 @@
   <div id="toast" class="fixed bottom-5 right-5 z-[70] hidden bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-slate-700 transition-all"></div>
 
   <script>
+    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZmKTkaAASWl8o7g0sQTzXM3fGP4HPfq_bCnjt2ZzPYmKfUT4zqXR7JPBSE5xR4gI/exec";
+    const POLL_INTERVAL_MS = 5000;
+
     const STORAGE_KEY = "liquid_j2_premix_milling_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
 
+    const DEFAULT_MACHINES = [
+      { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null },
+      { id: "LRM02", label: "Roll Mill 02", status: "Cleaning", activePoId: null, startedAt: null },
+      { id: "LBM01", label: "Bead Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null },
+      { id: "LBM02", label: "Bead Mill 02", status: "Sedang Giling", activePoId: "po-1", startedAt: Date.now() - (7 * 60 + 48) * 1000 }
+    ];
+
     const DEFAULT_STATE = {
       kpiFilter: "ALL",
-      machines: [
-        { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null },
-        { id: "LRM02", label: "Roll Mill 02", status: "Cleaning", activePoId: null, startedAt: null },
-        { id: "LBM01", label: "Bead Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null },
-        { id: "LBM02", label: "Bead Mill 02", status: "Sedang Giling", activePoId: "po-1", startedAt: Date.now() - (7 * 60 + 48) * 1000 }
-      ],
+      machines: structuredClone(DEFAULT_MACHINES),
       pos: [
         {
           id: "po-1",
@@ -353,6 +361,137 @@
 
     let state = loadState();
     let _confirmResolver = null;
+    let _isSyncing = false;
+    let _lastCloudSignature = "";
+
+    function isCloudConfigured() {
+      return Boolean(APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith("https://script.google.com/macros/s/"));
+    }
+
+    function setSyncBadge(mode, text) {
+      const badge = document.getElementById("syncBadge");
+      const dot = document.getElementById("syncDot");
+      const label = document.getElementById("syncLabel");
+      if (!badge || !dot || !label) return;
+
+      if (mode === "syncing") {
+        badge.className = "bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5";
+        dot.className = "w-2 h-2 rounded-full bg-sky-400 animate-ping";
+      } else if (mode === "error") {
+        badge.className = "bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5";
+        dot.className = "w-2 h-2 rounded-full bg-amber-400";
+      } else {
+        badge.className = "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5";
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+      }
+      label.textContent = text;
+    }
+
+    function computeDataSignature(posArr, machinesArr) {
+      const normPos = (posArr || []).map(p => ({
+        id: p.id,
+        poNumber: p.poNumber,
+        itemName: p.itemName,
+        batch: p.batch,
+        machineName: p.machineName,
+        targetMachine: p.targetMachine,
+        stage: p.stage,
+        kurangBahan: !!p.kurangBahan,
+        note: p.note || ""
+      }));
+      const normMachines = (machinesArr || []).map(m => ({
+        id: m.id,
+        label: m.label,
+        status: m.status,
+        activePoId: m.activePoId || null,
+        startedAt: m.startedAt || null
+      }));
+      return JSON.stringify({ pos: normPos, machines: normMachines });
+    }
+
+    async function pullFromCloud(silent = true) {
+      if (!isCloudConfigured()) {
+        setSyncBadge("error", "Lokal (URL belum diisi)");
+        return;
+      }
+      if (_isSyncing) return;
+      _isSyncing = true;
+      if (!silent) setSyncBadge("syncing", "Sinkronisasi...");
+
+      try {
+        const res = await fetch(`${APPS_SCRIPT_URL}?t=${Date.now()}`, { method: "GET", cache: "no-store" });
+        const json = await res.json();
+        if (json && json.ok && json.data) {
+          const cloudPos = Array.isArray(json.data.pos) ? json.data.pos : [];
+          const cloudMachines =
+            Array.isArray(json.data.machines) && json.data.machines.length > 0
+              ? json.data.machines
+              : structuredClone(DEFAULT_MACHINES);
+
+          if (cloudPos.length === 0 && (!Array.isArray(json.data.machines) || json.data.machines.length === 0)) {
+            _isSyncing = false;
+            await pushToCloud(true);
+            return;
+          }
+
+          const sig = computeDataSignature(cloudPos, cloudMachines);
+          if (sig !== _lastCloudSignature) {
+            _lastCloudSignature = sig;
+            state.pos = cloudPos;
+            state.machines = cloudMachines;
+            saveState();
+            if (sessionStorage.getItem(AUTH_KEY) === "1") {
+              renderAll();
+            }
+            if (!silent) showToast("Data terbaru dimuat dari Google Sheets");
+          }
+          setSyncBadge("live", "Live Cloud Sync");
+        } else {
+          setSyncBadge("error", "Cek Akses Sheet");
+        }
+      } catch (err) {
+        console.warn("Pull error:", err);
+        setSyncBadge("error", "Mode Lokal / Retry");
+      } finally {
+        _isSyncing = false;
+      }
+    }
+
+    async function pushToCloud(silent = true) {
+      if (!isCloudConfigured()) {
+        setSyncBadge("error", "Lokal (URL belum diisi)");
+        return;
+      }
+      const nowIso = new Date().toISOString();
+      const payload = {
+        action: "saveState",
+        data: {
+          pos: state.pos.map(p => ({ ...p, updatedAt: p.updatedAt || nowIso })),
+          machines: state.machines.map(m => ({ ...m, updatedAt: m.updatedAt || nowIso }))
+        }
+      };
+
+      _lastCloudSignature = computeDataSignature(payload.data.pos, payload.data.machines);
+      setSyncBadge("syncing", "Menyimpan...");
+
+      try {
+        await fetch(APPS_SCRIPT_URL, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(payload)
+        });
+        setSyncBadge("live", "Live Cloud Sync");
+        if (!silent) showToast("Tersimpan ke Google Sheets");
+      } catch (err) {
+        console.warn("Push error:", err);
+        setSyncBadge("error", "Gagal Kirim Cloud");
+      }
+    }
+
+    function persistAndSync(silent = true) {
+      saveState();
+      pushToCloud(silent);
+    }
 
     function openConfirmModal({ title = "Konfirmasi", message = "Lanjutkan tindakan ini?", okText = "Ya, Lanjutkan", tone = "sky" }) {
       return new Promise(resolve => {
@@ -403,6 +542,7 @@
         errEl.classList.add("hidden");
         sessionStorage.setItem(AUTH_KEY, "1");
         syncAuthView();
+        pullFromCloud(true);
         showToast("Selamat datang, olahpremixj2!");
       } else {
         errEl.classList.remove("hidden");
@@ -595,7 +735,8 @@
       if (newStatus !== "Sedang Giling" && !m.activePoId) {
         m.startedAt = null;
       }
-      saveState();
+      m.updatedAt = new Date().toISOString();
+      persistAndSync(true);
       renderMachines();
       showToast(`Status ${machineId} diubah ke ${newStatus}`);
     }
@@ -613,13 +754,16 @@
       });
       if (!ok) return;
 
+      const nowIso = new Date().toISOString();
       if (po) {
         po.stage = "selesai_giling";
+        po.updatedAt = nowIso;
       }
       m.activePoId = null;
       m.startedAt = null;
       m.status = "Tunggu Jadwal";
-      saveState();
+      m.updatedAt = nowIso;
+      persistAndSync(true);
       renderAll();
       showToast(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`);
     }
@@ -799,7 +943,8 @@
       if (!ok) return;
 
       po.stage = nextStage;
-      saveState();
+      po.updatedAt = new Date().toISOString();
+      persistAndSync(true);
       renderAll();
       showToast(`PO ${po.poNumber} dipindahkan ke ${nextStage.replace("_", " ").toUpperCase()}`);
     }
@@ -831,13 +976,16 @@
       });
       if (!ok) return;
 
+      const nowIso = new Date().toISOString();
       po.targetMachine = machineId;
       po.stage = "sedang_giling";
+      po.updatedAt = nowIso;
       machine.status = "Sedang Giling";
       machine.activePoId = po.id;
       machine.startedAt = Date.now();
+      machine.updatedAt = nowIso;
 
-      saveState();
+      persistAndSync(true);
       renderAll();
       showToast(`PO ${po.poNumber} pindah ke mesin ${machineId} (Sedang Giling)`);
     }
@@ -872,6 +1020,7 @@
     function savePoForm(e) {
       e.preventDefault();
       const editId = document.getElementById("editPoId").value;
+      const nowIso = new Date().toISOString();
       const payload = {
         poNumber: document.getElementById("inputPoNumber").value.trim(),
         itemName: document.getElementById("inputItemName").value.trim().toUpperCase(),
@@ -880,7 +1029,8 @@
         targetMachine: document.getElementById("inputTargetMachine").value,
         stage: document.getElementById("inputStage").value,
         kurangBahan: document.getElementById("inputKurangBahan").checked,
-        note: document.getElementById("inputNote").value.trim()
+        note: document.getElementById("inputNote").value.trim(),
+        updatedAt: nowIso
       };
 
       if (editId) {
@@ -893,7 +1043,7 @@
       }
 
       closePoModal();
-      saveState();
+      persistAndSync(true);
       renderAll();
     }
 
@@ -909,23 +1059,25 @@
       });
       if (!ok) return;
 
+      const nowIso = new Date().toISOString();
       state.machines.forEach(m => {
         if (m.activePoId === poId) {
           m.activePoId = null;
           m.startedAt = null;
           m.status = "Tunggu Jadwal";
+          m.updatedAt = nowIso;
         }
       });
 
       state.pos = state.pos.filter(p => p.id !== poId);
-      saveState();
+      persistAndSync(true);
       renderAll();
       showToast(`PO ${po.poNumber} dihapus`);
     }
 
     function manualRefresh() {
       renderAll();
-      showToast("Data dashboard diperbarui");
+      pullFromCloud(false);
     }
 
     document.getElementById("searchInput").addEventListener("input", renderKanban);
@@ -942,7 +1094,13 @@
     }
 
     syncAuthView();
+    pullFromCloud(true);
     setInterval(updateClock, 1000);
+    setInterval(() => {
+      if (sessionStorage.getItem(AUTH_KEY) === "1") {
+        pullFromCloud(true);
+      }
+    }, POLL_INTERVAL_MS);
   </script>
 </body>
 </html>
