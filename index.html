@@ -202,8 +202,8 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Nama Mesin *</label>
-            <input id="inputMachineName" required type="text" placeholder="Ketik nama mesin (mis. LVL02 / Mixer 1)" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold" />
+            <label class="block text-xs font-bold text-slate-600 mb-1">Nama Mesin Olah *</label>
+            <input id="inputMachineName" required type="text" placeholder="Ketik nama mesin olah (mis. LVL02 / Mixer 1)" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold" />
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-1">Target Mesin Giling</label>
@@ -704,6 +704,9 @@
                   <div class="text-right">
                     <div class="font-extrabold text-slate-800">${activePo.poNumber}</div>
                     <div class="text-[11px] font-bold text-slate-600 leading-tight">${activePo.itemName}</div>
+                    <div class="mt-1 inline-block bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded">
+                      Mesin Olah: ${activePo.machineName || "-"}
+                    </div>
                   </div>
                 </div>
                 <div class="flex items-center justify-between gap-2 pt-1">
@@ -869,14 +872,9 @@
         `;
       } else if (po.stage === "sudah_premix") {
         actionHtml = `
-          <div class="flex gap-1.5">
-            <select id="sel-machine-${po.id}" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold bg-slate-50">
-              ${state.machines.map(m => `<option value="${m.id}" ${po.targetMachine === m.id ? "selected" : ""}>${m.id}</option>`).join("")}
-            </select>
-            <button type="button" onclick="startMillingOnMachine('${po.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-1.5 px-2.5 rounded-lg transition cursor-pointer">
-              Mulai Giling →
-            </button>
-          </div>
+          <button type="button" onclick="startMillingOnMachine('${po.id}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2 px-3 rounded-lg transition cursor-pointer">
+            Mulai Giling →
+          </button>
         `;
       } else if (po.stage === "selesai_giling") {
         actionHtml = `
@@ -952,10 +950,9 @@
 
     async function startMillingOnMachine(poId) {
       const po = state.pos.find(p => p.id === poId);
-      const sel = document.getElementById(`sel-machine-${poId}`);
-      if (!po || !sel) return;
+      if (!po) return;
 
-      const machineId = sel.value;
+      const machineId = po.targetMachine || "LBM01";
       const machine = state.machines.find(m => m.id === machineId);
       if (!machine) return;
 
@@ -971,7 +968,7 @@
 
       const ok = await openConfirmModal({
         title: "Mulai Giling",
-        message: `Mulai giling PO ${po.poNumber} (${po.itemName}) di mesin ${machineId}? Jadwal akan langsung pindah ke ${machineId}.`,
+        message: `Mulai giling PO ${po.poNumber} (${po.itemName}) dari mesin olah ${po.machineName || "-"} ke mesin ${machineId}?`,
         okText: "Ya, Mulai Giling",
         tone: "emerald"
       });
