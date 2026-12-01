@@ -16,7 +16,7 @@
       from { opacity: 0; transform: scale(0.96) translateY(6px); }
       to { opacity: 1; transform: scale(1) translateY(0); }
     }
-    .modal-anim { animation: popIn 0.16s ease-out forwards; }
+    .modal-anim { animation: popIn 0.14s ease-out forwards; }
   </style>
 </head>
 <body class="text-slate-800 antialiased">
@@ -97,7 +97,6 @@
           <div>
             <div class="flex flex-wrap items-center gap-2 mb-1">
               <span class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2 py-0.5 rounded tracking-wide">LIQUID J2</span>
-              <span class="bg-slate-700 text-sky-300 text-[11px] font-bold px-2 py-0.5 rounded tracking-wide">OPERATOR</span>
               <span id="syncBadge" class="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5">
                 <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
                 <span id="syncLabel">Live Cloud Sync</span>
@@ -283,7 +282,7 @@
 
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZmKTkaAASWl8o7g0sQTzXM3fGP4HPfq_bCnjt2ZzPYmKfUT4zqXR7JPBSE5xR4gI/exec";
-    const POLL_INTERVAL_MS = 5000;
+    const POLL_INTERVAL_MS = 3000;
 
     const STORAGE_KEY = "liquid_j2_premix_milling_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
@@ -361,7 +360,8 @@
 
     let state = loadState();
     let _confirmResolver = null;
-    let _isSyncing = false;
+    let _isPulling = false;
+    let _pendingPushUntil = 0;
     let _lastCloudSignature = "";
 
     function isCloudConfigured() {
@@ -376,7 +376,7 @@
 
       if (mode === "syncing") {
         badge.className = "bg-sky-500/15 text-sky-300 border border-sky-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5";
-        dot.className = "w-2 h-2 rounded-full bg-sky-400 animate-ping";
+        dot.className = "w-2 h-2 rounded-full bg-sky-400";
       } else if (mode === "error") {
         badge.className = "bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5";
         dot.className = "w-2 h-2 rounded-full bg-amber-400";
@@ -414,13 +414,15 @@
         setSyncBadge("error", "Lokal (URL belum diisi)");
         return;
       }
-      if (_isSyncing) return;
-      _isSyncing = true;
+      if (_isPulling || Date.now() < _pendingPushUntil) return;
+      _isPulling = true;
       if (!silent) setSyncBadge("syncing", "Sinkronisasi...");
 
       try {
         const res = await fetch(`${APPS_SCRIPT_URL}?t=${Date.now()}`, { method: "GET", cache: "no-store" });
         const json = await res.json();
+        if (Date.now() < _pendingPushUntil) return;
+
         if (json && json.ok && json.data) {
           const cloudPos = Array.isArray(json.data.pos) ? json.data.pos : [];
           const cloudMachines =
@@ -429,8 +431,8 @@
               : structuredClone(DEFAULT_MACHINES);
 
           if (cloudPos.length === 0 && (!Array.isArray(json.data.machines) || json.data.machines.length === 0)) {
-            _isSyncing = false;
-            await pushToCloud(true);
+            _isPulling = false;
+            pushToCloud(true);
             return;
           }
 
@@ -453,11 +455,11 @@
         console.warn("Pull error:", err);
         setSyncBadge("error", "Mode Lokal / Retry");
       } finally {
-        _isSyncing = false;
+        _isPulling = false;
       }
     }
 
-    async function pushToCloud(silent = true) {
+    function pushToCloud(silent = true) {
       if (!isCloudConfigured()) {
         setSyncBadge("error", "Lokal (URL belum diisi)");
         return;
@@ -472,25 +474,30 @@
       };
 
       _lastCloudSignature = computeDataSignature(payload.data.pos, payload.data.machines);
+      _pendingPushUntil = Date.now() + 2500;
       setSyncBadge("syncing", "Menyimpan...");
 
-      try {
-        await fetch(APPS_SCRIPT_URL, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify(payload)
+      fetch(APPS_SCRIPT_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(payload)
+      })
+        .then(() => {
+          _pendingPushUntil = Date.now() + 800;
+          setSyncBadge("live", "Live Cloud Sync");
+          if (!silent) showToast("Tersimpan ke Google Sheets");
+        })
+        .catch(err => {
+          console.warn("Push error:", err);
+          setSyncBadge("error", "Gagal Kirim Cloud");
         });
-        setSyncBadge("live", "Live Cloud Sync");
-        if (!silent) showToast("Tersimpan ke Google Sheets");
-      } catch (err) {
-        console.warn("Push error:", err);
-        setSyncBadge("error", "Gagal Kirim Cloud");
-      }
     }
 
-    function persistAndSync(silent = true) {
+    function commitLocalAndSync(toastMsg = "", silentCloud = true) {
       saveState();
-      pushToCloud(silent);
+      renderAll();
+      if (toastMsg) showToast(toastMsg);
+      pushToCloud(silentCloud);
     }
 
     function openConfirmModal({ title = "Konfirmasi", message = "Lanjutkan tindakan ini?", okText = "Ya, Lanjutkan", tone = "sky" }) {
@@ -596,7 +603,7 @@
       el.textContent = msg;
       el.classList.remove("hidden");
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2600);
+      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
     }
 
     function formatDuration(ms) {
@@ -736,9 +743,7 @@
         m.startedAt = null;
       }
       m.updatedAt = new Date().toISOString();
-      persistAndSync(true);
-      renderMachines();
-      showToast(`Status ${machineId} diubah ke ${newStatus}`);
+      commitLocalAndSync(`Status ${machineId} diubah ke ${newStatus}`, true);
     }
 
     async function finishMilling(machineId) {
@@ -763,9 +768,7 @@
       m.startedAt = null;
       m.status = "Tunggu Jadwal";
       m.updatedAt = nowIso;
-      persistAndSync(true);
-      renderAll();
-      showToast(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`);
+      commitLocalAndSync(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`, true);
     }
 
     function renderKanban() {
@@ -944,9 +947,7 @@
 
       po.stage = nextStage;
       po.updatedAt = new Date().toISOString();
-      persistAndSync(true);
-      renderAll();
-      showToast(`PO ${po.poNumber} dipindahkan ke ${nextStage.replace("_", " ").toUpperCase()}`);
+      commitLocalAndSync(`PO ${po.poNumber} dipindahkan ke ${nextStage.replace("_", " ").toUpperCase()}`, true);
     }
 
     async function startMillingOnMachine(poId) {
@@ -985,9 +986,7 @@
       machine.startedAt = Date.now();
       machine.updatedAt = nowIso;
 
-      persistAndSync(true);
-      renderAll();
-      showToast(`PO ${po.poNumber} pindah ke mesin ${machineId} (Sedang Giling)`);
+      commitLocalAndSync(`PO ${po.poNumber} pindah ke mesin ${machineId} (Sedang Giling)`, true);
     }
 
     function openAddModal() {
@@ -1033,18 +1032,18 @@
         updatedAt: nowIso
       };
 
+      let msg = "";
       if (editId) {
         const idx = state.pos.findIndex(p => p.id === editId);
         if (idx !== -1) state.pos[idx] = { ...state.pos[idx], ...payload };
-        showToast(`PO ${payload.poNumber} diperbarui`);
+        msg = `PO ${payload.poNumber} diperbarui`;
       } else {
         state.pos.unshift({ id: "po-" + Date.now(), ...payload });
-        showToast(`PO ${payload.poNumber} ditambahkan`);
+        msg = `PO ${payload.poNumber} ditambahkan`;
       }
 
       closePoModal();
-      persistAndSync(true);
-      renderAll();
+      commitLocalAndSync(msg, true);
     }
 
     async function deletePo(poId) {
@@ -1070,13 +1069,12 @@
       });
 
       state.pos = state.pos.filter(p => p.id !== poId);
-      persistAndSync(true);
-      renderAll();
-      showToast(`PO ${po.poNumber} dihapus`);
+      commitLocalAndSync(`PO ${po.poNumber} dihapus`, true);
     }
 
     function manualRefresh() {
       renderAll();
+      _pendingPushUntil = 0;
       pullFromCloud(false);
     }
 
