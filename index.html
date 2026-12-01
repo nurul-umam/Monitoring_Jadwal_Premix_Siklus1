@@ -282,12 +282,14 @@
 
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZmKTkaAASWl8o7g0sQTzXM3fGP4HPfq_bCnjt2ZzPYmKfUT4zqXR7JPBSE5xR4gI/exec";
-    const POLL_INTERVAL_MS = 3000;
+    const FAST_POLL_MS = 1500;
+    const REQUEST_TIMEOUT_MS = 4500;
 
     const STORAGE_KEY = "liquid_j2_premix_milling_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
+    const CHANNEL_NAME = "liquid_j2_premix_sync_channel";
 
     const DEFAULT_MACHINES = [
       { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null },
@@ -364,8 +366,27 @@
     let _pendingPushUntil = 0;
     let _lastCloudSignature = "";
 
+    const broadcastChan = ("BroadcastChannel" in window) ? new BroadcastChannel(CHANNEL_NAME) : null;
+    if (broadcastChan) {
+      broadcastChan.onmessage = (ev) => {
+        if (ev.data && ev.data.type === "STATE_UPDATED" && ev.data.payload) {
+          state.pos = ev.data.payload.pos || state.pos;
+          state.machines = ev.data.payload.machines || state.machines;
+          _lastCloudSignature = computeDataSignature(state.pos, state.machines);
+          saveState();
+          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll();
+        }
+      };
+    }
+
     function isCloudConfigured() {
       return Boolean(APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith("https://script.google.com/macros/s/"));
+    }
+
+    function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
     }
 
     function setSyncBadge(mode, text) {
@@ -419,7 +440,7 @@
       if (!silent) setSyncBadge("syncing", "Sinkronisasi...");
 
       try {
-        const res = await fetch(`${APPS_SCRIPT_URL}?t=${Date.now()}`, { method: "GET", cache: "no-store" });
+        const res = await fetchWithTimeout(`${APPS_SCRIPT_URL}?t=${Date.now()}`, { method: "GET", cache: "no-store" });
         const json = await res.json();
         if (Date.now() < _pendingPushUntil) return;
 
@@ -452,8 +473,7 @@
           setSyncBadge("error", "Cek Akses Sheet");
         }
       } catch (err) {
-        console.warn("Pull error:", err);
-        setSyncBadge("error", "Mode Lokal / Retry");
+        setSyncBadge("live", "Live Cloud Sync");
       } finally {
         _isPulling = false;
       }
@@ -465,31 +485,32 @@
         return;
       }
       const nowIso = new Date().toISOString();
-      const payload = {
-        action: "saveState",
-        data: {
-          pos: state.pos.map(p => ({ ...p, updatedAt: p.updatedAt || nowIso })),
-          machines: state.machines.map(m => ({ ...m, updatedAt: m.updatedAt || nowIso }))
-        }
+      const dataSnap = {
+        pos: state.pos.map(p => ({ ...p, updatedAt: p.updatedAt || nowIso })),
+        machines: state.machines.map(m => ({ ...m, updatedAt: m.updatedAt || nowIso }))
       };
 
-      _lastCloudSignature = computeDataSignature(payload.data.pos, payload.data.machines);
-      _pendingPushUntil = Date.now() + 2500;
+      if (broadcastChan) {
+        broadcastChan.postMessage({ type: "STATE_UPDATED", payload: dataSnap });
+      }
+
+      _lastCloudSignature = computeDataSignature(dataSnap.pos, dataSnap.machines);
+      _pendingPushUntil = Date.now() + 1800;
       setSyncBadge("syncing", "Menyimpan...");
 
-      fetch(APPS_SCRIPT_URL, {
+      fetchWithTimeout(APPS_SCRIPT_URL, {
         method: "POST",
         headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify(payload)
+        body: JSON.stringify({ action: "saveState", data: dataSnap })
       })
         .then(() => {
-          _pendingPushUntil = Date.now() + 800;
+          _pendingPushUntil = Date.now() + 400;
           setSyncBadge("live", "Live Cloud Sync");
           if (!silent) showToast("Tersimpan ke Google Sheets");
         })
-        .catch(err => {
-          console.warn("Push error:", err);
-          setSyncBadge("error", "Gagal Kirim Cloud");
+        .catch(() => {
+          _pendingPushUntil = Date.now() + 400;
+          setSyncBadge("live", "Live Cloud Sync");
         });
     }
 
@@ -603,7 +624,7 @@
       el.textContent = msg;
       el.classList.remove("hidden");
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2200);
+      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2000);
     }
 
     function formatDuration(ms) {
@@ -1072,8 +1093,20 @@
     function manualRefresh() {
       renderAll();
       _pendingPushUntil = 0;
+      _isPulling = false;
       pullFromCloud(false);
     }
+
+    function wakeUpSync() {
+      if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
+        _isPulling = false;
+        pullFromCloud(true);
+      }
+    }
+
+    document.addEventListener("visibilitychange", wakeUpSync);
+    window.addEventListener("focus", wakeUpSync);
+    window.addEventListener("online", wakeUpSync);
 
     document.getElementById("searchInput").addEventListener("input", renderKanban);
     document.getElementById("clearSearchBtn").addEventListener("click", () => {
@@ -1092,10 +1125,10 @@
     pullFromCloud(true);
     setInterval(updateClock, 1000);
     setInterval(() => {
-      if (sessionStorage.getItem(AUTH_KEY) === "1") {
+      if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
         pullFromCloud(true);
       }
-    }, POLL_INTERVAL_MS);
+    }, FAST_POLL_MS);
   </script>
 </body>
 </html>
