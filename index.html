@@ -19,7 +19,7 @@
   <!-- TOP DARK HEADER & KPI BAR -->
   <header class="bg-[#0f172a] text-white shadow-lg border-b border-slate-800">
     <div class="max-w-[1600px] mx-auto px-4 sm:px-6 pt-4 pb-5">
-      
+
       <!-- Row 1: Title & Controls -->
       <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
         <div>
@@ -42,30 +42,28 @@
             <input
               id="searchInput"
               type="text"
-              placeholder="Cari No PO / Item / LVL..."
+              placeholder="Cari No PO / Item / Mesin..."
               class="w-full sm:w-64 bg-slate-800/90 border border-slate-700 text-sm text-white placeholder-slate-400 rounded-lg pl-3 pr-8 py-1.5 focus:outline-none focus:ring-2 focus:ring-sky-500"
             />
-            <button id="clearSearchBtn" title="Hapus pencarian" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
+            <button id="clearSearchBtn" type="button" title="Hapus pencarian" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
           </div>
 
-          <button onclick="manualRefresh()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-1.5">
+          <button type="button" onclick="manualRefresh()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-1.5 cursor-pointer">
             <span>↻</span> Refresh
           </button>
 
-          <button onclick="openAddModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold px-3.5 py-2 rounded-lg transition shadow-sm flex items-center gap-1">
+          <button type="button" onclick="openAddModal()" class="bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold px-3.5 py-2 rounded-lg transition shadow-sm flex items-center gap-1 cursor-pointer">
             <span>+</span> Tambah PO
           </button>
 
-          <button onclick="resetDemoData()" title="Reset ke data awal demo" class="bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold px-3 py-2 rounded-lg transition">
+          <button type="button" onclick="resetDemoData()" title="Reset ke data awal demo" class="bg-rose-600/90 hover:bg-rose-500 text-white text-xs font-bold px-3 py-2 rounded-lg transition cursor-pointer">
             Reset Data
           </button>
         </div>
       </div>
 
       <!-- Row 2: 5 Interactive KPI Cards -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" id="kpiContainer">
-        <!-- Rendered by JS -->
-      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3" id="kpiContainer"></div>
     </div>
   </header>
 
@@ -81,9 +79,7 @@
         <span class="text-xs text-slate-500">Klik dropdown status atau tombol aksi untuk kendali operasional mesin</span>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" id="machinesGrid">
-        <!-- Rendered by JS -->
-      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4" id="machinesGrid"></div>
     </section>
 
     <!-- SECTION 2: ALUR PRODUKSI PREMIX & MILLING -->
@@ -98,19 +94,17 @@
         <span id="filterSummaryText" class="text-xs text-slate-500 font-medium">Menampilkan semua item</span>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" id="kanbanBoard">
-        <!-- Rendered by JS -->
-      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4" id="kanbanBoard"></div>
     </section>
 
   </main>
 
   <!-- MODAL TAMBAH / EDIT PO -->
-  <div id="poModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+  <div id="poModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
       <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
         <h3 id="modalTitle" class="text-sm font-extrabold tracking-wide">Tambah PO Baru</h3>
-        <button onclick="closePoModal()" class="text-slate-400 hover:text-white text-lg leading-none">&times;</button>
+        <button type="button" onclick="closePoModal()" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">&times;</button>
       </div>
       <form id="poForm" onsubmit="savePoForm(event)" class="p-5 space-y-3.5 text-sm">
         <input type="hidden" id="editPoId" />
@@ -133,15 +127,8 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Vessel / Mixer (LVL) *</label>
-            <select id="inputVessel" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold">
-              <option value="LVL02">LVL02</option>
-              <option value="LVL05">LVL05</option>
-              <option value="LVL08">LVL08</option>
-              <option value="LVL12">LVL12</option>
-              <option value="LVL18">LVL18</option>
-              <option value="LVL26">LVL26</option>
-            </select>
+            <label class="block text-xs font-bold text-slate-600 mb-1">Nama Mesin *</label>
+            <input id="inputMachineName" required type="text" placeholder="Ketik nama mesin (mis. LVL02 / Mixer 1)" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold" />
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-1">Target Mesin Giling</label>
@@ -178,8 +165,8 @@
         </div>
 
         <div class="pt-2 flex justify-end gap-2 border-t border-slate-100">
-          <button type="button" onclick="closePoModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100">Batal</button>
-          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-xs">Simpan Data PO</button>
+          <button type="button" onclick="closePoModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer">Batal</button>
+          <button type="submit" class="px-4 py-2 rounded-lg text-xs font-extrabold bg-sky-600 hover:bg-sky-500 text-white shadow-xs cursor-pointer">Simpan Data PO</button>
         </div>
       </form>
     </div>
@@ -189,9 +176,7 @@
   <div id="toast" class="fixed bottom-5 right-5 z-50 hidden bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-slate-700 transition-all"></div>
 
   <script>
-    // Opsional: isi URL Web App Google Apps Script jika ingin sinkronisasi ke Google Sheets
-    const APPS_SCRIPT_URL = "";
-    const STORAGE_KEY = "liquid_j2_premix_milling_v1";
+    const STORAGE_KEY = "liquid_j2_premix_milling_v2";
 
     const DEFAULT_STATE = {
       kpiFilter: "ALL",
@@ -207,7 +192,7 @@
           poNumber: "210000067911",
           itemName: "OMG COVERLAST LIQUID FNDTN 31W",
           batch: "1.000 Kg",
-          vessel: "LVL08",
+          machineName: "LVL08",
           targetMachine: "LBM02",
           stage: "sedang_giling",
           kurangBahan: false,
@@ -218,7 +203,7 @@
           poNumber: "210000066902",
           itemName: "WD LIGHTENING FRESH BB TINT 02",
           batch: "1.000 Kg",
-          vessel: "LVL02",
+          machineName: "LVL02",
           targetMachine: "LRM01",
           stage: "belum_premix",
           kurangBahan: false,
@@ -229,7 +214,7 @@
           poNumber: "210000067157",
           itemName: "OMG ULTIMATE POWER CSHN 32W",
           batch: "500 Kg",
-          vessel: "LVL05",
+          machineName: "LVL05",
           targetMachine: "LBM01",
           stage: "belum_premix",
           kurangBahan: false,
@@ -240,7 +225,7 @@
           poNumber: "210000067683",
           itemName: "EM DAILY MATTE CSHN",
           batch: "30 Kg",
-          vessel: "LVL26",
+          machineName: "LVL26",
           targetMachine: "LRM02",
           stage: "belum_premix",
           kurangBahan: false,
@@ -251,7 +236,7 @@
           poNumber: "210000067840",
           itemName: "WD COLORFIT VELVET MATTE FNDTN",
           batch: "750 Kg",
-          vessel: "LVL12",
+          machineName: "LVL12",
           targetMachine: "LBM01",
           stage: "belum_premix",
           kurangBahan: false,
@@ -265,21 +250,22 @@
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) return JSON.parse(raw);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.pos)) {
+            parsed.pos = parsed.pos.map(p => ({
+              ...p,
+              machineName: p.machineName || p.vessel || ""
+            }));
+          }
+          return parsed;
+        }
       } catch (e) { console.warn(e); }
       return structuredClone(DEFAULT_STATE);
     }
 
     function saveState() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      if (APPS_SCRIPT_URL) {
-        fetch(APPS_SCRIPT_URL, {
-          method: "POST",
-          mode: "no-cors",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(state)
-        }).catch(() => {});
-      }
     }
 
     function showToast(msg) {
@@ -304,7 +290,6 @@
         ", " + now.toTimeString().slice(0, 8);
       document.getElementById("clockDisplay").textContent = formatted;
 
-      // Update live machine timers
       state.machines.forEach(m => {
         if (m.status === "Sedang Giling" && m.startedAt) {
           const timerEl = document.getElementById(`timer-${m.id}`);
@@ -313,7 +298,6 @@
       });
     }
 
-    // KPI CARDS
     function renderKPI() {
       const total = state.pos.length;
       const belumPremix = state.pos.filter(p => p.stage === "belum_premix").length;
@@ -333,6 +317,7 @@
         const active = state.kpiFilter === c.key;
         return `
           <button
+            type="button"
             onclick="toggleKpiFilter('${c.key}')"
             class="text-left rounded-xl px-4 py-3 border transition-all cursor-pointer ${c.bg} ${c.border} ${active ? 'ring-2 ring-amber-400 scale-[1.01]' : 'hover:border-slate-500'}"
           >
@@ -349,7 +334,6 @@
       renderAll();
     }
 
-    // MACHINE CARDS
     function renderMachines() {
       const statusStyles = {
         "Tunggu Jadwal": "bg-amber-50 text-amber-800 border-amber-200",
@@ -397,6 +381,7 @@
                     <span id="timer-${m.id}">${formatDuration(Date.now() - (m.startedAt || Date.now()))}</span>
                   </div>
                   <button
+                    type="button"
                     onclick="finishMilling('${m.id}')"
                     class="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold px-3 py-1.5 rounded-lg transition shadow-xs cursor-pointer"
                   >
@@ -446,7 +431,6 @@
       showToast(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`);
     }
 
-    // KANBAN BOARD
     function renderKanban() {
       const query = document.getElementById("searchInput").value.trim().toLowerCase();
       document.getElementById("clearSearchBtn").classList.toggle("hidden", !query);
@@ -455,7 +439,7 @@
         if (state.kpiFilter === "kurang_bahan" && !p.kurangBahan) return false;
         if (["belum_premix", "sedang_premix", "selesai_giling"].includes(state.kpiFilter) && p.stage !== state.kpiFilter) return false;
         if (query) {
-          const hay = `${p.poNumber} ${p.itemName} ${p.vessel} ${p.targetMachine}`.toLowerCase();
+          const hay = `${p.poNumber} ${p.itemName} ${p.machineName} ${p.targetMachine}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -504,10 +488,8 @@
       ];
 
       document.getElementById("kanbanBoard").innerHTML = columns.map(col => {
-        // Items in column (include sedang_giling inside sudah_premix with running indicator so user sees where active milling PO is)
-        const items = filtered.filter(p =>
-          col.id === "sudah_premix" ? (p.stage === "sudah_premix" || p.stage === "sedang_giling") : p.stage === col.id
-        );
+        // Strict column match so POs that started milling leave "3. SUDAH PREMIX" cleanly
+        const items = filtered.filter(p => p.stage === col.id);
 
         return `
           <div class="rounded-xl border ${col.wrap} p-3 kanban-col flex flex-col">
@@ -522,7 +504,7 @@
             <div class="space-y-3 flex-1">
               ${items.length === 0 ? `
                 <div class="h-32 flex items-center justify-center text-xs text-slate-400 italic">
-                  Belum ada PO di tahap ini
+                  ${col.id === "sudah_premix" ? "Kosong — jadwal sedang giling atau belum masuk" : "Belum ada PO di tahap ini"}
                 </div>
               ` : items.map(po => renderPoCard(po)).join("")}
             </div>
@@ -536,13 +518,13 @@
 
       if (po.stage === "belum_premix") {
         actionHtml = `
-          <button onclick="advanceStage('${po.id}', 'sedang_premix')" class="w-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold py-2 rounded-lg transition cursor-pointer">
+          <button type="button" onclick="advanceStage('${po.id}', 'sedang_premix')" class="w-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold py-2 rounded-lg transition cursor-pointer">
             Mulai Premix →
           </button>
         `;
       } else if (po.stage === "sedang_premix") {
         actionHtml = `
-          <button onclick="advanceStage('${po.id}', 'sudah_premix')" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold py-2 rounded-lg transition cursor-pointer">
+          <button type="button" onclick="advanceStage('${po.id}', 'sudah_premix')" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold py-2 rounded-lg transition cursor-pointer">
             Selesai Premix →
           </button>
         `;
@@ -552,15 +534,9 @@
             <select id="sel-machine-${po.id}" class="border border-slate-300 rounded-lg px-2 py-1.5 text-xs font-bold bg-slate-50">
               ${state.machines.map(m => `<option value="${m.id}" ${po.targetMachine === m.id ? "selected" : ""}>${m.id}</option>`).join("")}
             </select>
-            <button onclick="startMillingOnMachine('${po.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-1.5 px-2.5 rounded-lg transition cursor-pointer">
+            <button type="button" onclick="startMillingOnMachine('${po.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-1.5 px-2.5 rounded-lg transition cursor-pointer">
               Mulai Giling →
             </button>
-          </div>
-        `;
-      } else if (po.stage === "sedang_giling") {
-        actionHtml = `
-          <div class="w-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold py-1.5 px-3 rounded-lg text-center">
-            Sedang Giling di ${po.targetMachine}
           </div>
         `;
       } else if (po.stage === "selesai_giling") {
@@ -576,7 +552,7 @@
           <div class="flex items-center justify-between gap-2 mb-1">
             <span class="text-[11px] font-bold text-slate-500 tabular-nums">${po.poNumber}</span>
             <span class="bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded">
-              ${po.vessel}
+              ${po.machineName || "-"}
             </span>
           </div>
 
@@ -601,10 +577,10 @@
           ${actionHtml}
 
           <div class="flex items-center justify-between pt-2.5 mt-2.5 border-t border-slate-100 text-[11px]">
-            <button onclick="openEditModal('${po.id}')" class="text-slate-500 hover:text-sky-600 font-semibold cursor-pointer">
+            <button type="button" onclick="openEditModal('${po.id}')" class="text-slate-500 hover:text-sky-600 font-semibold cursor-pointer">
               ✎ Edit
             </button>
-            <button onclick="deletePo('${po.id}')" class="text-rose-500 hover:text-rose-700 font-semibold cursor-pointer">
+            <button type="button" onclick="deletePo('${po.id}')" class="text-rose-500 hover:text-rose-700 font-semibold cursor-pointer">
               🗑 Hapus
             </button>
           </div>
@@ -643,10 +619,9 @@
 
       saveState();
       renderAll();
-      showToast(`Mesin ${machineId} mulai giling PO ${po.poNumber}`);
+      showToast(`PO ${po.poNumber} pindah ke mesin ${machineId} (Sedang Giling)`);
     }
 
-    // MODAL CRUD
     function openAddModal() {
       document.getElementById("modalTitle").textContent = "Tambah PO Baru";
       document.getElementById("editPoId").value = "";
@@ -662,7 +637,7 @@
       document.getElementById("inputPoNumber").value = po.poNumber;
       document.getElementById("inputItemName").value = po.itemName;
       document.getElementById("inputBatch").value = po.batch;
-      document.getElementById("inputVessel").value = po.vessel;
+      document.getElementById("inputMachineName").value = po.machineName || "";
       document.getElementById("inputTargetMachine").value = po.targetMachine;
       document.getElementById("inputStage").value = po.stage === "sedang_giling" ? "sudah_premix" : po.stage;
       document.getElementById("inputKurangBahan").checked = !!po.kurangBahan;
@@ -681,7 +656,7 @@
         poNumber: document.getElementById("inputPoNumber").value.trim(),
         itemName: document.getElementById("inputItemName").value.trim().toUpperCase(),
         batch: document.getElementById("inputBatch").value.trim(),
-        vessel: document.getElementById("inputVessel").value,
+        machineName: document.getElementById("inputMachineName").value.trim(),
         targetMachine: document.getElementById("inputTargetMachine").value,
         stage: document.getElementById("inputStage").value,
         kurangBahan: document.getElementById("inputKurangBahan").checked,
@@ -707,7 +682,6 @@
       if (!po) return;
       if (!confirm(`Hapus PO ${po.poNumber} (${po.itemName})?`)) return;
 
-      // Clear from machine if active
       state.machines.forEach(m => {
         if (m.activePoId === poId) {
           m.activePoId = null;
