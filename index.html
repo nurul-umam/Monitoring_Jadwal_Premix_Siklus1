@@ -11,6 +11,8 @@
   />
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
   <style>
     body { font-family: 'Inter', sans-serif; background-color: #f1f5f9; }
     .tabular-nums { font-variant-numeric: tabular-nums; }
@@ -104,7 +106,7 @@
               <span class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2 py-0.5 rounded tracking-wide">LIQUID J2</span>
               <span id="syncBadge" class="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5">
                 <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span id="syncLabel">Turbo Sync</span>
+                <span id="syncLabel">Firebase Realtime</span>
               </span>
               <span class="text-xs text-slate-400 flex items-center gap-1.5">
                 Update: <strong id="clockDisplay" class="text-slate-200 font-medium tabular-nums">--</strong>
@@ -286,20 +288,24 @@
   <div id="toast" class="fixed bottom-5 right-5 z-[70] hidden bg-slate-900 text-white text-xs font-semibold px-4 py-3 rounded-xl shadow-xl border border-slate-700 transition-all"></div>
 
   <script>
-    const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZmKTkaAASWl8o7g0sQTzXM3fGP4HPfq_bCnjt2ZzPYmKfUT4zqXR7JPBSE5xR4gI/exec";
-    const FAST_POLL_MS = 1100;
-    const REQUEST_TIMEOUT_MS = 4500;
-    const POST_SETTLE_GRACE_MS = 900;
-    const PULL_STUCK_TIMEOUT_MS = 6500;
-    const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 6;
+    const FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDZvsujoLNmBgmsRjN9eYk1vIcl6mioyxA",
+      authDomain: "monitoring-jadwal-premix-s1.firebaseapp.com",
+      databaseURL: "https://monitoring-jadwal-premix-s1-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "monitoring-jadwal-premix-s1",
+      storageBucket: "monitoring-jadwal-premix-s1.firebasestorage.app",
+      messagingSenderId: "1026536426623",
+      appId: "1:1026536426623:web:542bd384983cc03ad5c34a",
+      measurementId: "G-GB4KJ0BRLX"
+    };
+    const DB_PATH = "liquid_j2/premix_milling_siklus1";
 
-    const STORAGE_KEY = "liquid_j2_premix_milling_v5";
-    const OUTBOX_KEY = "liquid_j2_premix_outbox_v2";
+    const STORAGE_KEY = "liquid_j2_premix_milling_fb_v1";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
-    const CHANNEL_NAME = "liquid_j2_premix_sync_channel_v2";
     const TAB_ID = "tab-" + Math.random().toString(36).slice(2, 9);
+    const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 6;
 
     const DEFAULT_MACHINES = [
       { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0 },
@@ -378,65 +384,20 @@
     };
 
     let state = loadState();
-    let outbox = loadOutbox();
     let _confirmResolver = null;
-    let _isPulling = false;
-    let _pullStartedAt = 0;
-    let _activePullPromise = null;
-    let _isFlushingOutbox = false;
-    let _settleUntil = 0;
     let _lastRenderedSignature = "";
+    let _dbRef = null;
+    let _firebaseReady = false;
 
-    function applyIncomingPayload(p, source = "local") {
-      if (!p || typeof p !== "object") return;
-      if (p.senderId && p.senderId === TAB_ID) return;
-
-      const incomingRev = Number(p.globalRev || 0);
-      const currentRev = Number(state.globalRev || 0);
-      if (source !== "local" && incomingRev > 0 && incomingRev < currentRev) return;
-
-      if (incomingRev > 0) state.globalRev = Math.max(currentRev, incomingRev);
-      if (Array.isArray(p.pos)) state.pos = p.pos;
-      if (Array.isArray(p.machines)) state.machines = p.machines;
-      if (p.deletedPos && typeof p.deletedPos === "object") {
-        state.deletedPos = { ...state.deletedPos, ...p.deletedPos };
-      }
-
-      _settleUntil = Date.now() + POST_SETTLE_GRACE_MS;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      if (sessionStorage.getItem(AUTH_KEY) === "1") {
-        renderAll(true);
-      }
-    }
-
-    const broadcastChan = ("BroadcastChannel" in window) ? new BroadcastChannel(CHANNEL_NAME) : null;
-    if (broadcastChan) {
-      broadcastChan.onmessage = (ev) => {
-        if (ev.data && ev.data.type === "STATE_UPDATED" && ev.data.payload) {
-          applyIncomingPayload(ev.data.payload, "broadcast");
-        }
-      };
-    }
-
-    window.addEventListener("storage", (ev) => {
-      if (ev.key === STORAGE_KEY && ev.newValue) {
-        try {
-          const parsed = JSON.parse(ev.newValue);
-          if (parsed && parsed._lastBroadcast && parsed._lastBroadcast.senderId !== TAB_ID) {
-            applyIncomingPayload(parsed._lastBroadcast, "storage");
-          }
-        } catch (e) {}
-      }
-    });
-
-    function isCloudConfigured() {
-      return Boolean(APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith("https://script.google.com/macros/s/"));
-    }
-
-    function fetchWithTimeout(url, options = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+    function isFirebaseConfigured() {
+      return Boolean(
+        FIREBASE_CONFIG &&
+        FIREBASE_CONFIG.apiKey &&
+        !FIREBASE_CONFIG.apiKey.startsWith("ISI_") &&
+        FIREBASE_CONFIG.databaseURL &&
+        !FIREBASE_CONFIG.databaseURL.includes("ISI_PROJECT_ID") &&
+        typeof firebase !== "undefined"
+      );
     }
 
     function setSyncBadge(mode, text) {
@@ -489,181 +450,137 @@
       return JSON.stringify({ pos: normPos, machines: normMachines });
     }
 
-    function canPullNow(force = false) {
-      if (!isCloudConfigured()) return false;
-      if (_isPulling && Date.now() - _pullStartedAt > PULL_STUCK_TIMEOUT_MS) {
-        _isPulling = false;
-      }
-      if (_isPulling) return false;
-      if (_isFlushingOutbox || outbox.length > 0) return false;
-      if (!force && Date.now() < _settleUntil) return false;
-      return true;
+    function normalizeArrayFromDb(val) {
+      if (Array.isArray(val)) return val.filter(Boolean);
+      if (val && typeof val === "object") return Object.values(val).filter(Boolean);
+      return [];
     }
 
-    async function pullFromCloud(silent = true, force = false) {
-      if (!force && _activePullPromise) return _activePullPromise;
-      if (!canPullNow(force)) return;
-
-      _isPulling = true;
-      _pullStartedAt = Date.now();
-      if (!silent) setSyncBadge("syncing", "Sinkronisasi...");
-
-      const reqTime = Date.now();
-      _activePullPromise = (async () => {
-        try {
-          const res = await fetchWithTimeout(`${APPS_SCRIPT_URL}?t=${reqTime}`, { method: "GET", cache: "no-store" });
-          const json = await res.json();
-
-          if (!force && (_isFlushingOutbox || outbox.length > 0 || Date.now() < _settleUntil)) return;
-
-          if (json && json.ok && json.data) {
-            pruneTombstones();
-
-            const cloudDeleted = (json.data.deletedPos && typeof json.data.deletedPos === "object") ? json.data.deletedPos : {};
-            const mergedDeleted = { ...state.deletedPos };
-            Object.entries(cloudDeleted).forEach(([id, ts]) => {
-              mergedDeleted[id] = Math.max(Number(mergedDeleted[id] || 0), Number(ts || 0));
-            });
-            state.deletedPos = mergedDeleted;
-
-            const rawCloudPos = Array.isArray(json.data.pos) ? json.data.pos : [];
-            const cloudMachines =
-              Array.isArray(json.data.machines) && json.data.machines.length > 0
-                ? json.data.machines
-                : structuredClone(DEFAULT_MACHINES);
-
-            if (rawCloudPos.length === 0 && (!Array.isArray(json.data.machines) || json.data.machines.length === 0) && Object.keys(mergedDeleted).length === 0) {
-              _isPulling = false;
-              enqueueSync(true);
-              return;
-            }
-
-            const localMapPos = new Map((state.pos || []).map(p => [p.id, p]));
-            const mergedPos = [];
-            const seenIds = new Set();
-
-            rawCloudPos.forEach(cp => {
-              const delAt = Number(mergedDeleted[cp.id] || 0);
-              const lp = localMapPos.get(cp.id);
-              if (delAt > 0 && delAt >= Number(cp.updatedAt || 0)) {
-                return;
-              }
-              if (lp && Number(lp.updatedAt || 0) > Number(cp.updatedAt || 0)) {
-                mergedPos.push(lp);
-              } else {
-                mergedPos.push(cp);
-              }
-              seenIds.add(cp.id);
-            });
-
-            (state.pos || []).forEach(lp => {
-              if (!seenIds.has(lp.id) && !mergedDeleted[lp.id] && Number(lp.updatedAt || 0) > Date.now() - 30000) {
-                mergedPos.unshift(lp);
-              }
-            });
-
-            const localMapMac = new Map((state.machines || []).map(m => [m.id, m]));
-            const mergedMachines = cloudMachines.map(cm => {
-              const lm = localMapMac.get(cm.id);
-              if (lm && Number(lm.updatedAt || 0) > Number(cm.updatedAt || 0)) {
-                return lm;
-              }
-              return cm;
-            });
-
-            state.globalRev = Math.max(Number(state.globalRev || 0), Number(json.data.globalRev || 0));
-
-            const nextSig = computeDataSignature(mergedPos, mergedMachines);
-            if (nextSig !== _lastRenderedSignature) {
-              state.pos = mergedPos;
-              state.machines = mergedMachines;
-              saveState();
-              if (sessionStorage.getItem(AUTH_KEY) === "1") {
-                renderAll(true);
-              }
-              if (!silent) showToast("Data terbaru dimuat");
-            }
-            setSyncBadge("live", "Turbo Sync");
-          } else {
-            setSyncBadge("error", "Cek Akses Sheet");
-          }
-        } catch (err) {
-          if (outbox.length === 0) setSyncBadge("live", "Turbo Sync");
-        } finally {
-          _isPulling = false;
-          _activePullPromise = null;
+    function applyRemoteSnapshot(remote) {
+      if (!remote || typeof remote !== "object") {
+        if (_firebaseReady) {
+          pushSnapshotToFirebase(true);
         }
-      })();
+        return;
+      }
 
-      return _activePullPromise;
+      pruneTombstones();
+      const cloudDeleted = (remote.deletedPos && typeof remote.deletedPos === "object") ? remote.deletedPos : {};
+      const mergedDeleted = { ...state.deletedPos };
+      Object.entries(cloudDeleted).forEach(([id, ts]) => {
+        mergedDeleted[id] = Math.max(Number(mergedDeleted[id] || 0), Number(ts || 0));
+      });
+      state.deletedPos = mergedDeleted;
+
+      const rawCloudPos = normalizeArrayFromDb(remote.pos);
+      const rawCloudMachines = normalizeArrayFromDb(remote.machines);
+      const cloudMachines = rawCloudMachines.length > 0 ? rawCloudMachines : structuredClone(DEFAULT_MACHINES);
+
+      const localMapPos = new Map((state.pos || []).map(p => [p.id, p]));
+      const mergedPos = [];
+      const seenIds = new Set();
+
+      rawCloudPos.forEach(cp => {
+        if (!cp || !cp.id) return;
+        const delAt = Number(mergedDeleted[cp.id] || 0);
+        const lp = localMapPos.get(cp.id);
+        if (delAt > 0 && delAt >= Number(cp.updatedAt || 0)) {
+          return;
+        }
+        if (lp && Number(lp.updatedAt || 0) > Number(cp.updatedAt || 0)) {
+          mergedPos.push(lp);
+        } else {
+          mergedPos.push(cp);
+        }
+        seenIds.add(cp.id);
+      });
+
+      (state.pos || []).forEach(lp => {
+        if (!seenIds.has(lp.id) && !mergedDeleted[lp.id] && Number(lp.updatedAt || 0) > Date.now() - 30000) {
+          mergedPos.unshift(lp);
+        }
+      });
+
+      const localMapMac = new Map((state.machines || []).map(m => [m.id, m]));
+      const mergedMachines = cloudMachines.map(cm => {
+        const lm = localMapMac.get(cm.id);
+        if (lm && Number(lm.updatedAt || 0) > Number(cm.updatedAt || 0)) {
+          return lm;
+        }
+        return cm;
+      });
+
+      state.globalRev = Math.max(Number(state.globalRev || 0), Number(remote.globalRev || 0));
+      state.pos = mergedPos;
+      state.machines = mergedMachines;
+      saveState();
+
+      if (sessionStorage.getItem(AUTH_KEY) === "1") {
+        renderAll(false);
+      }
+      setSyncBadge("live", "Firebase Realtime");
     }
 
-    function loadOutbox() {
-      try {
-        const raw = localStorage.getItem(OUTBOX_KEY);
-        const arr = raw ? JSON.parse(raw) : [];
-        return Array.isArray(arr) ? arr : [];
-      } catch { return []; }
-    }
-
-    function saveOutbox() {
-      localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox));
-    }
-
-    function enqueueSync(silent = true) {
-      if (!isCloudConfigured()) {
-        setSyncBadge("error", "Lokal (URL belum diisi)");
+    async function pushSnapshotToFirebase(silent = true) {
+      if (!_firebaseReady || !_dbRef) {
+        setSyncBadge("error", "Isi Config Firebase");
         return;
       }
       pruneTombstones();
       const ts = Date.now();
       state.globalRev = Number(state.globalRev || 0) + 1;
-      _settleUntil = ts + POST_SETTLE_GRACE_MS;
 
       const snapshot = {
         senderId: TAB_ID,
         globalRev: state.globalRev,
+        updatedAt: ts,
         pos: state.pos.map(p => ({ ...p, updatedAt: Number(p.updatedAt || ts) })),
         machines: state.machines.map(m => ({ ...m, updatedAt: Number(m.updatedAt || ts) })),
         deletedPos: { ...state.deletedPos }
       };
 
-      if (broadcastChan) {
-        broadcastChan.postMessage({ type: "STATE_UPDATED", payload: snapshot });
-      }
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, _lastBroadcast: snapshot }));
-      } catch (e) {}
-
-      outbox = [{ id: "job-" + ts, silent, data: snapshot }];
-      saveOutbox();
-      flushOutbox();
+        setSyncBadge("syncing", "Push Realtime...");
+        await _dbRef.set(snapshot);
+        setSyncBadge("live", "Firebase Realtime");
+        if (!silent) showToast("Tersinkron realtime");
+      } catch (err) {
+        console.error(err);
+        setSyncBadge("error", "Cek Rules / Koneksi");
+      }
     }
 
-    async function flushOutbox() {
-      if (!isCloudConfigured() || _isFlushingOutbox || outbox.length === 0) return;
-      _isFlushingOutbox = true;
-      setSyncBadge("syncing", "Mengirim...");
-
+    function initFirebaseRealtime() {
+      if (!isFirebaseConfigured()) {
+        setSyncBadge("error", "Isi Config Firebase");
+        return;
+      }
       try {
-        while (outbox.length > 0) {
-          const job = outbox[0];
-          await fetchWithTimeout(APPS_SCRIPT_URL, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify({ action: "saveState", data: job.data })
-          });
-
-          outbox.shift();
-          saveOutbox();
-          _settleUntil = Date.now() + 650;
-          if (!job.silent) showToast("Tersinkron ke cloud");
+        if (!firebase.apps.length) {
+          firebase.initializeApp(FIREBASE_CONFIG);
         }
-        setSyncBadge("live", "Turbo Sync");
+        const db = firebase.database();
+        _dbRef = db.ref(DB_PATH);
+        _firebaseReady = true;
+
+        const connectedRef = db.ref(".info/connected");
+        connectedRef.on("value", snap => {
+          if (snap.val() === true) {
+            setSyncBadge("live", "Firebase Realtime");
+          } else {
+            setSyncBadge("error", "Menghubungkan...");
+          }
+        });
+
+        _dbRef.on("value", snap => {
+          applyRemoteSnapshot(snap.val());
+        }, err => {
+          console.error(err);
+          setSyncBadge("error", "Gagal Listener FB");
+        });
       } catch (err) {
-        setSyncBadge("error", "Retry Sync");
-      } finally {
-        _isFlushingOutbox = false;
+        console.error(err);
+        setSyncBadge("error", "Error Init Firebase");
       }
     }
 
@@ -671,7 +588,7 @@
       saveState();
       renderAll(true);
       if (toastMsg) showToast(toastMsg);
-      enqueueSync(silentCloud);
+      pushSnapshotToFirebase(silentCloud);
     }
 
     function openConfirmModal({ title = "Konfirmasi", message = "Lanjutkan tindakan ini?", okText = "Ya, Lanjutkan", tone = "sky" }) {
@@ -723,7 +640,6 @@
         errEl.classList.add("hidden");
         sessionStorage.setItem(AUTH_KEY, "1");
         syncAuthView();
-        pullFromCloud(true, true);
         showToast("Selamat datang, olahpremixj2!");
       } else {
         errEl.classList.remove("hidden");
@@ -750,7 +666,6 @@
       document.getElementById("appWrapper").classList.toggle("hidden", !isLoggedIn);
       if (isLoggedIn) {
         renderAll(true);
-        flushOutbox().then(() => pullFromCloud(true));
       }
     }
 
@@ -1266,25 +1181,21 @@
       commitLocalAndSync(`PO ${po.poNumber} dihapus`, true);
     }
 
-    function manualRefresh() {
+    async function manualRefresh() {
       renderAll(true);
-      flushOutbox().then(() => {
-        _settleUntil = 0;
-        _isPulling = false;
-        pullFromCloud(false, true);
-      });
-    }
-
-    function wakeUpSync() {
-      if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
-        _isPulling = false;
-        flushOutbox().then(() => pullFromCloud(true, true));
+      if (!_firebaseReady || !_dbRef) {
+        setSyncBadge("error", "Isi Config Firebase");
+        return;
+      }
+      try {
+        setSyncBadge("syncing", "Memuat...");
+        const snap = await _dbRef.get();
+        applyRemoteSnapshot(snap.val());
+        showToast("Data realtime diperbarui");
+      } catch (e) {
+        setSyncBadge("error", "Gagal Refresh");
       }
     }
-
-    document.addEventListener("visibilitychange", wakeUpSync);
-    window.addEventListener("focus", wakeUpSync);
-    window.addEventListener("online", wakeUpSync);
 
     document.getElementById("searchInput").addEventListener("input", renderKanban);
     document.getElementById("clearSearchBtn").addEventListener("click", () => {
@@ -1306,14 +1217,8 @@
     }
 
     syncAuthView();
-    flushOutbox().then(() => pullFromCloud(true, true));
+    initFirebaseRealtime();
     setInterval(updateClock, 1000);
-    setInterval(() => {
-      if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
-        if (outbox.length > 0) flushOutbox();
-        else pullFromCloud(true, false);
-      }
-    }, FAST_POLL_MS);
   </script>
 </body>
 </html>
