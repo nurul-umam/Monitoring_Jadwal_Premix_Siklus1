@@ -227,9 +227,10 @@
           <div>
             <label class="block text-xs font-bold text-slate-600 mb-1">Tahap Proses</label>
             <select id="inputStage" class="w-full border border-slate-300 rounded-lg px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-sky-500">
-              <option value="belum_premix">1. Belum Premix</option>
-              <option value="sedang_premix">2. Sedang Premix</option>
-              <option value="sudah_premix">3. Sudah Premix</option>
+              <option value="sedang_timbang">1. Sedang Timbang</option>
+              <option value="belum_premix">2. Belum Premix</option>
+              <option value="sedang_premix">3. Sedang &amp; Selesai Premix (Sedang Premix)</option>
+              <option value="sudah_premix">3. Sedang &amp; Selesai Premix (Sudah Premix)</option>
               <option value="selesai_giling">4. Selesai Giling</option>
             </select>
           </div>
@@ -300,7 +301,7 @@
     };
     const DB_PATH = "liquid_j2/premix_milling_siklus1";
 
-    const STORAGE_KEY = "liquid_j2_premix_milling_fb_v1";
+    const STORAGE_KEY = "liquid_j2_premix_milling_fb_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
@@ -339,7 +340,7 @@
           batch: "1.000 Kg",
           machineName: "LVL02",
           targetMachine: "LRM01",
-          stage: "belum_premix",
+          stage: "sedang_timbang",
           kurangBahan: false,
           note: "",
           updatedAt: 0
@@ -363,7 +364,7 @@
           batch: "30 Kg",
           machineName: "LVL26",
           targetMachine: "LRM02",
-          stage: "belum_premix",
+          stage: "sedang_premix",
           kurangBahan: false,
           note: "",
           updatedAt: 0
@@ -375,7 +376,7 @@
           batch: "750 Kg",
           machineName: "LVL12",
           targetMachine: "LBM01",
-          stage: "belum_premix",
+          stage: "sudah_premix",
           kurangBahan: false,
           note: "",
           updatedAt: 0
@@ -388,6 +389,10 @@
     let _lastRenderedSignature = "";
     let _dbRef = null;
     let _firebaseReady = false;
+
+    function isPremixCombinedStage(stage) {
+      return stage === "sedang_premix" || stage === "sudah_premix";
+    }
 
     function isFirebaseConfigured() {
       return Boolean(
@@ -734,16 +739,16 @@
 
     function renderKPI() {
       const total = state.pos.length;
+      const sedangTimbang = state.pos.filter(p => p.stage === "sedang_timbang").length;
       const belumPremix = state.pos.filter(p => p.stage === "belum_premix").length;
-      const sedangPremix = state.pos.filter(p => p.stage === "sedang_premix").length;
-      const selesaiGiling = state.pos.filter(p => p.stage === "selesai_giling").length;
+      const premixCombined = state.pos.filter(p => isPremixCombinedStage(p.stage)).length;
       const kurangBahan = state.pos.filter(p => p.kurangBahan).length;
 
       const cards = [
         { key: "ALL", label: "TOTAL PO", value: total, border: "border-slate-700", bg: "bg-slate-800/80", text: "text-white", sub: "text-slate-400" },
+        { key: "sedang_timbang", label: "SEDANG TIMBANG", value: sedangTimbang, border: "border-amber-700/70", bg: "bg-slate-800/80", text: "text-amber-400", sub: "text-amber-400" },
         { key: "belum_premix", label: "BELUM PREMIX", value: belumPremix, border: "border-sky-800/70", bg: "bg-slate-800/80", text: "text-white", sub: "text-sky-400" },
-        { key: "sedang_premix", label: "SEDANG PREMIX", value: sedangPremix, border: "border-amber-700/70", bg: "bg-slate-800/80", text: "text-amber-400", sub: "text-amber-400" },
-        { key: "selesai_giling", label: "SELESAI GILING", value: selesaiGiling, border: "border-emerald-800/70", bg: "bg-slate-800/80", text: "text-emerald-400", sub: "text-emerald-400" },
+        { key: "premix_combined", label: "SEDANG & SELESAI PREMIX", value: premixCombined, border: "border-indigo-800/70", bg: "bg-slate-800/80", text: "text-indigo-300", sub: "text-indigo-300" },
         { key: "kurang_bahan", label: "KURANG BAHAN", value: kurangBahan, border: "border-rose-800/80", bg: "bg-rose-950/50", text: "text-rose-400", sub: "text-rose-400" }
       ];
 
@@ -885,7 +890,8 @@
 
       const filtered = state.pos.filter(p => {
         if (state.kpiFilter === "kurang_bahan" && !p.kurangBahan) return false;
-        if (["belum_premix", "sedang_premix", "selesai_giling"].includes(state.kpiFilter) && p.stage !== state.kpiFilter) return false;
+        if (state.kpiFilter === "premix_combined" && !isPremixCombinedStage(p.stage)) return false;
+        if (["sedang_timbang", "belum_premix", "selesai_giling"].includes(state.kpiFilter) && p.stage !== state.kpiFilter) return false;
         if (query) {
           const hay = `${p.poNumber} ${p.itemName} ${p.machineName} ${p.targetMachine}`.toLowerCase();
           if (!hay.includes(query)) return false;
@@ -906,25 +912,25 @@
 
       const columns = [
         {
+          id: "sedang_timbang",
+          title: "1. SEDANG TIMBANG",
+          dot: "bg-amber-400",
+          wrap: "bg-amber-50/80 border-amber-200/90",
+          badge: "bg-amber-200 text-amber-900"
+        },
+        {
           id: "belum_premix",
-          title: "1. BELUM PREMIX",
+          title: "2. BELUM PREMIX",
           dot: "bg-slate-400",
           wrap: "bg-slate-200/70 border-slate-300/80",
           badge: "bg-slate-300 text-slate-800"
         },
         {
-          id: "sedang_premix",
-          title: "2. SEDANG PREMIX",
+          id: "premix_combined",
+          title: "3. SEDANG & SELESAI PREMIX",
           dot: "bg-sky-500",
           wrap: "bg-sky-100/70 border-sky-200",
           badge: "bg-sky-200 text-sky-900"
-        },
-        {
-          id: "sudah_premix",
-          title: "3. SUDAH PREMIX",
-          dot: "bg-amber-500",
-          wrap: "bg-amber-100/70 border-amber-200",
-          badge: "bg-amber-200 text-amber-900"
         },
         {
           id: "selesai_giling",
@@ -936,7 +942,7 @@
       ];
 
       document.getElementById("kanbanBoard").innerHTML = columns.map(col => {
-        const items = filtered.filter(p => p.stage === col.id);
+        const items = filtered.filter(p => col.id === "premix_combined" ? isPremixCombinedStage(p.stage) : p.stage === col.id);
 
         return `
           <div class="rounded-xl border ${col.wrap} p-3 kanban-col flex flex-col">
@@ -951,7 +957,7 @@
             <div class="space-y-3 flex-1">
               ${items.length === 0 ? `
                 <div class="h-32 flex items-center justify-center text-xs text-slate-400 italic">
-                  ${col.id === "sudah_premix" ? "Kosong — jadwal sedang giling atau belum masuk" : "Belum ada PO di tahap ini"}
+                  Belum ada PO di tahap ini
                 </div>
               ` : items.map(po => renderPoCard(po)).join("")}
             </div>
@@ -961,39 +967,85 @@
     }
 
     function renderPoCard(po) {
+      let topStatusHtml = "";
       let actionHtml = "";
 
-      if (po.stage === "belum_premix") {
+      if (po.stage === "sedang_timbang") {
+        topStatusHtml = `
+          <span class="inline-flex items-center gap-1 bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-bold px-2 py-0.5 rounded mb-1.5">
+            <span>⚖</span> Proses Timbang
+          </span>
+        `;
         actionHtml = `
-          <button type="button" onclick="advanceStage('${po.id}', 'sedang_premix')" class="w-full bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold py-2 rounded-lg transition cursor-pointer">
+          <button type="button" onclick="advanceStage('${po.id}', 'belum_premix')" class="w-full bg-amber-500 hover:bg-amber-400 text-white text-xs font-extrabold py-2 rounded-lg transition cursor-pointer">
+            Selesai Timbang →
+          </button>
+        `;
+      } else if (po.stage === "belum_premix") {
+        topStatusHtml = `
+          <span class="inline-flex items-center gap-1 bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold px-2 py-0.5 rounded mb-1.5">
+            <span>✓</span> Siap Premix
+          </span>
+        `;
+        actionHtml = `
+          <button type="button" onclick="advanceStage('${po.id}', 'sedang_premix')" class="w-full bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold py-2 rounded-lg transition cursor-pointer">
             Mulai Premix →
           </button>
         `;
       } else if (po.stage === "sedang_premix") {
+        topStatusHtml = `
+          <span class="inline-flex items-center gap-1 bg-blue-50 text-blue-700 border border-blue-200 text-[10px] font-extrabold px-2 py-0.5 rounded mb-1.5">
+            SEDANG PREMIX
+          </span>
+        `;
         actionHtml = `
-          <button type="button" onclick="advanceStage('${po.id}', 'sudah_premix')" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold py-2 rounded-lg transition cursor-pointer">
-            Selesai Premix →
+          <button type="button" onclick="advanceStage('${po.id}', 'sudah_premix')" class="w-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold py-2 rounded-lg transition cursor-pointer">
+            Selesai Premix ✓
           </button>
         `;
       } else if (po.stage === "sudah_premix") {
+        topStatusHtml = `
+          <span class="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded mb-1.5">
+            <span>✓</span> SUDAH PREMIX (SIAP GILING)
+          </span>
+        `;
         actionHtml = `
-          <button type="button" onclick="startMillingOnMachine('${po.id}')" class="w-full bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold py-2 px-3 rounded-lg transition cursor-pointer">
-            Mulai Giling →
-          </button>
+          <div class="flex items-center gap-2">
+            <select
+              onchange="updatePoTargetMachine('${po.id}', this.value)"
+              class="bg-white border border-slate-300 text-slate-800 text-xs font-extrabold rounded-lg px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+            >
+              <option value="LBM01" ${po.targetMachine === "LBM01" ? "selected" : ""}>LBM01</option>
+              <option value="LBM02" ${po.targetMachine === "LBM02" ? "selected" : ""}>LBM02</option>
+              <option value="LRM01" ${po.targetMachine === "LRM01" ? "selected" : ""}>LRM01</option>
+              <option value="LRM02" ${po.targetMachine === "LRM02" ? "selected" : ""}>LRM02</option>
+            </select>
+            <button type="button" onclick="startMillingOnMachine('${po.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold py-2 px-3 rounded-lg transition cursor-pointer">
+              Masuk Giling →
+            </button>
+          </div>
         `;
       } else if (po.stage === "selesai_giling") {
+        topStatusHtml = `
+          <span class="inline-flex items-center gap-1 bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-extrabold px-2 py-0.5 rounded mb-1.5">
+            <span>✓</span> Selesai Giling
+          </span>
+        `;
         actionHtml = `
-          <div class="w-full bg-emerald-100/80 text-emerald-800 text-xs font-extrabold py-1.5 px-3 rounded-lg text-center">
-            ✓ Selesai Giling
+          <div class="w-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold py-1.5 px-3 rounded-lg text-center">
+            ✓ Selesai Giling (${po.targetMachine || "-"})
           </div>
         `;
       }
 
       return `
         <div class="bg-white rounded-xl border ${po.kurangBahan ? 'border-rose-300 ring-1 ring-rose-200' : 'border-slate-200/90'} p-3.5 shadow-xs hover:shadow-md transition">
-          <div class="flex items-center justify-between gap-2 mb-1">
-            <span class="text-[11px] font-bold text-slate-500 tabular-nums">${po.poNumber}</span>
-            <span class="bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-extrabold px-2 py-0.5 rounded">
+          <div class="flex items-start justify-between gap-2 mb-1">
+            <div>
+              ${topStatusHtml}
+              <div class="text-[11px] font-bold text-slate-500 tabular-nums">${po.poNumber}</div>
+            </div>
+            <span class="bg-slate-100 text-slate-800 border border-slate-200 text-[10px] font-extrabold px-2 py-0.5 rounded shrink-0">
               ${po.machineName || "-"}
             </span>
           </div>
@@ -1004,7 +1056,7 @@
 
           <div class="flex flex-wrap items-center gap-2 text-[11px] mb-2.5">
             <span class="text-slate-500">Batch: <strong class="text-slate-800">${po.batch}</strong></span>
-            <span class="bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold px-1.5 py-0.5 rounded text-[10px]">
+            <span class="bg-amber-50 text-amber-800 border border-amber-200 font-bold px-1.5 py-0.5 rounded text-[10px]">
               ◎ ${po.targetMachine}
             </span>
             ${po.kurangBahan ? `<span class="bg-rose-100 text-rose-700 font-extrabold px-1.5 py-0.5 rounded text-[10px]">KURANG BAHAN</span>` : ""}
@@ -1030,13 +1082,22 @@
       `;
     }
 
+    function updatePoTargetMachine(poId, newMachine) {
+      const po = state.pos.find(p => p.id === poId);
+      if (!po) return;
+      po.targetMachine = newMachine;
+      po.updatedAt = Date.now();
+      commitLocalAndSync(`Target mesin PO ${po.poNumber} diubah ke ${newMachine}`, true);
+    }
+
     async function advanceStage(poId, nextStage) {
       const po = state.pos.find(p => p.id === poId);
       if (!po) return;
 
       const labelMap = {
-        sedang_premix: { title: "Mulai Premix", msg: `Pindahkan PO ${po.poNumber} (${po.itemName}) ke tahap Sedang Premix?`, ok: "Ya, Mulai Premix", tone: "sky" },
-        sudah_premix: { title: "Selesai Premix", msg: `Tandai PO ${po.poNumber} (${po.itemName}) sudah selesai premix?`, ok: "Ya, Selesai Premix", tone: "amber" }
+        belum_premix: { title: "Selesai Timbang", msg: `Tandai proses timbang PO ${po.poNumber} (${po.itemName}) selesai dan masuk ke Belum Premix?`, ok: "Ya, Selesai Timbang", tone: "amber" },
+        sedang_premix: { title: "Mulai Premix", msg: `Mulai premix PO ${po.poNumber} (${po.itemName}) di kolom Sedang & Selesai Premix?`, ok: "Ya, Mulai Premix", tone: "sky" },
+        sudah_premix: { title: "Selesai Premix", msg: `Tandai PO ${po.poNumber} (${po.itemName}) sudah selesai premix dan siap masuk giling?`, ok: "Ya, Selesai Premix", tone: "sky" }
       };
       const cfg = labelMap[nextStage] || { title: "Konfirmasi Alur", msg: `Pindahkan PO ${po.poNumber}?`, ok: "Ya, Lanjutkan", tone: "sky" };
 
@@ -1075,9 +1136,9 @@
       }
 
       const ok = await openConfirmModal({
-        title: "Mulai Giling",
+        title: "Masuk Giling",
         message: `Mulai giling PO ${po.poNumber} (${po.itemName}) dari mesin olah ${po.machineName || "-"} ke mesin ${machineId}?`,
-        okText: "Ya, Mulai Giling",
+        okText: "Ya, Masuk Giling",
         tone: "emerald"
       });
       if (!ok) return;
@@ -1091,13 +1152,14 @@
       machine.startedAt = ts;
       machine.updatedAt = ts;
 
-      commitLocalAndSync(`PO ${po.poNumber} pindah ke mesin ${machineId} (Sedang Giling)`, true);
+      commitLocalAndSync(`PO ${po.poNumber} masuk giling ke mesin ${machineId}`, true);
     }
 
     function openAddModal() {
       document.getElementById("modalTitle").textContent = "Tambah PO Baru";
       document.getElementById("editPoId").value = "";
       document.getElementById("poForm").reset();
+      document.getElementById("inputStage").value = "sedang_timbang";
       document.getElementById("poModal").classList.remove("hidden");
     }
 
