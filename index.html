@@ -322,11 +322,11 @@
     };
     const DB_PATH = "liquid_j2/premix_milling_siklus1";
 
-    const STORAGE_KEY = "liquid_j2_premix_milling_fb_v4";
+    const STORAGE_KEY = "liquid_j2_premix_milling_fb_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
-    const CLIENT_ID = "client-" + Math.random().toString(36).slice(2, 10);
+    const TAB_ID = "tab-" + Math.random().toString(36).slice(2, 9);
     const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 6;
 
     const MILL_OPTIONS = [
@@ -352,14 +352,15 @@
     ];
 
     const DEFAULT_MACHINES = [
-      { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0, updatedBy: "" },
-      { id: "LRM02", label: "Roll Mill 02", status: "Cleaning", activePoId: null, startedAt: null, updatedAt: 0, updatedBy: "" },
-      { id: "LBM01", label: "Bead Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0, updatedBy: "" },
-      { id: "LBM02", label: "Bead Mill 02", status: "Sedang Giling", activePoId: "po-1", startedAt: Date.now() - (7 * 60 + 48) * 1000, updatedAt: 0, updatedBy: "" }
+      { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0 },
+      { id: "LRM02", label: "Roll Mill 02", status: "Cleaning", activePoId: null, startedAt: null, updatedAt: 0 },
+      { id: "LBM01", label: "Bead Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0 },
+      { id: "LBM02", label: "Bead Mill 02", status: "Sedang Giling", activePoId: "po-1", startedAt: Date.now() - (7 * 60 + 48) * 1000, updatedAt: 0 }
     ];
 
     const DEFAULT_STATE = {
       kpiFilter: "ALL",
+      globalRev: 1,
       machines: structuredClone(DEFAULT_MACHINES),
       deletedPos: {},
       pos: [
@@ -373,9 +374,7 @@
           stage: "sedang_giling",
           kurangBahan: false,
           note: "",
-          createdAt: 1700000001000,
-          updatedAt: 0,
-          updatedBy: ""
+          updatedAt: 0
         },
         {
           id: "po-2",
@@ -387,9 +386,7 @@
           stage: "sedang_timbang",
           kurangBahan: false,
           note: "",
-          createdAt: 1700000002000,
-          updatedAt: 0,
-          updatedBy: ""
+          updatedAt: 0
         },
         {
           id: "po-3",
@@ -401,9 +398,7 @@
           stage: "belum_premix",
           kurangBahan: false,
           note: "NOTE: PENGAWASAN",
-          createdAt: 1700000003000,
-          updatedAt: 0,
-          updatedBy: ""
+          updatedAt: 0
         },
         {
           id: "po-4",
@@ -415,9 +410,7 @@
           stage: "sedang_premix",
           kurangBahan: false,
           note: "",
-          createdAt: 1700000004000,
-          updatedAt: 0,
-          updatedBy: ""
+          updatedAt: 0
         },
         {
           id: "po-5",
@@ -429,31 +422,17 @@
           stage: "sudah_premix",
           kurangBahan: false,
           note: "",
-          createdAt: 1700000005000,
-          updatedAt: 0,
-          updatedBy: ""
+          updatedAt: 0
         }
       ]
     };
 
     let state = loadState();
     let _confirmResolver = null;
-    let _dbRootRef = null;
+    let _lastRenderedSignature = "";
+    let _dbRef = null;
     let _firebaseReady = false;
     let _openDropdownId = null;
-    let _clockOffsetMs = 0;
-    let _listenersAttached = false;
-
-    function nowServerMs() {
-      return Date.now() + _clockOffsetMs;
-    }
-
-    function getServerTimestampToken() {
-      if (_firebaseReady && typeof firebase !== "undefined" && firebase.database && firebase.database.ServerValue) {
-        return firebase.database.ServerValue.TIMESTAMP;
-      }
-      return Date.now();
-    }
 
     function formatBatchDisplay(rawBatch) {
       if (rawBatch === null || rawBatch === undefined) return "-";
@@ -599,7 +578,7 @@
     }
 
     function pruneTombstones() {
-      const cutoff = nowServerMs() - TOMBSTONE_TTL_MS;
+      const cutoff = Date.now() - TOMBSTONE_TTL_MS;
       const next = {};
       Object.entries(state.deletedPos || {}).forEach(([id, ts]) => {
         if (Number(ts || 0) >= cutoff) next[id] = Number(ts);
@@ -607,266 +586,122 @@
       state.deletedPos = next;
     }
 
-    function sortPosList(arr) {
-      return [...(arr || [])].sort((a, b) => {
-        const ca = Number(a.createdAt || 0);
-        const cb = Number(b.createdAt || 0);
-        if (ca !== cb) return cb - ca;
-        return String(a.id).localeCompare(String(b.id));
-      });
-    }
-
-    function sanitizePoForDb(po, tsToken) {
-      return {
-        id: po.id,
-        poNumber: po.poNumber,
-        itemName: po.itemName,
-        batch: po.batch,
-        machineName: po.machineName || "",
-        targetMachine: po.targetMachine || "LBM01",
-        stage: po.stage,
-        kurangBahan: !!po.kurangBahan,
-        note: po.note || "",
-        createdAt: Number(po.createdAt || nowServerMs()),
-        updatedAt: tsToken,
-        updatedBy: CLIENT_ID
-      };
-    }
-
-    function sanitizeMachineForDb(m, tsToken, useServerStartedAt = false) {
-      return {
+    function computeDataSignature(posArr, machinesArr) {
+      const normPos = (posArr || []).map(p => ({
+        id: p.id,
+        poNumber: p.poNumber,
+        itemName: p.itemName,
+        batch: p.batch,
+        machineName: p.machineName,
+        targetMachine: p.targetMachine,
+        stage: p.stage,
+        kurangBahan: !!p.kurangBahan,
+        note: p.note || ""
+      }));
+      const normMachines = (machinesArr || []).map(m => ({
         id: m.id,
         label: m.label,
         status: m.status,
         activePoId: m.activePoId || null,
-        startedAt: m.startedAt ? (useServerStartedAt ? tsToken : Number(m.startedAt)) : null,
-        updatedAt: tsToken,
-        updatedBy: CLIENT_ID
-      };
+        startedAt: m.startedAt || null
+      }));
+      return JSON.stringify({ pos: normPos, machines: normMachines });
     }
 
-    function upsertLocalPoFromRemote(rawPo, keyId) {
-      if (!rawPo || typeof rawPo !== "object") return false;
-      const id = rawPo.id || keyId;
-      if (!id) return false;
-
-      const delAt = Number((state.deletedPos && state.deletedPos[id]) || 0);
-      const remoteUpdatedAt = Number(rawPo.updatedAt || 0);
-      if (delAt > 0 && remoteUpdatedAt <= delAt) {
-        return false;
-      }
-
-      const idx = state.pos.findIndex(p => p.id === id);
-      const existing = idx !== -1 ? state.pos[idx] : null;
-
-      if (existing && existing._pendingSync && existing.updatedBy === CLIENT_ID && remoteUpdatedAt < Number(existing.updatedAt || 0)) {
-        return false;
-      }
-
-      const normalized = {
-        ...(existing || {}),
-        ...rawPo,
-        id,
-        machineName: rawPo.machineName || rawPo.vessel || "",
-        createdAt: Number(rawPo.createdAt || (existing && existing.createdAt) || nowServerMs()),
-        updatedAt: remoteUpdatedAt,
-        _pendingSync: false
-      };
-
-      if (idx !== -1) {
-        state.pos[idx] = normalized;
-      } else {
-        state.pos.push(normalized);
-      }
-      state.pos = sortPosList(state.pos);
-      return true;
+    function normalizeArrayFromDb(val) {
+      if (Array.isArray(val)) return val.filter(Boolean);
+      if (val && typeof val === "object") return Object.values(val).filter(Boolean);
+      return [];
     }
 
-    function removeLocalPoFromRemote(id) {
-      if (!id) return false;
-      const before = state.pos.length;
-      state.pos = state.pos.filter(p => p.id !== id);
-      return state.pos.length !== before;
-    }
-
-    function upsertLocalMachineFromRemote(rawMac, keyId) {
-      if (!rawMac || typeof rawMac !== "object") return false;
-      const id = rawMac.id || keyId;
-      const idx = state.machines.findIndex(m => m.id === id);
-      if (idx === -1) return false;
-
-      const existing = state.machines[idx];
-      const remoteUpdatedAt = Number(rawMac.updatedAt || 0);
-
-      if (existing._pendingSync && existing.updatedBy === CLIENT_ID && remoteUpdatedAt < Number(existing.updatedAt || 0)) {
-        return false;
-      }
-
-      state.machines[idx] = {
-        ...existing,
-        ...rawMac,
-        id,
-        activePoId: rawMac.activePoId || null,
-        startedAt: rawMac.startedAt ? Number(rawMac.startedAt) : null,
-        updatedAt: remoteUpdatedAt,
-        _pendingSync: false
-      };
-      return true;
-    }
-
-    async function migrateLegacyArrayPosIfNeeded(remoteVal) {
-      if (!_firebaseReady || !_dbRootRef || !remoteVal) return;
-      if (Array.isArray(remoteVal.pos) && !remoteVal.posById) {
-        const updates = {};
-        const ts = getServerTimestampToken();
-        remoteVal.pos.forEach(p => {
-          if (p && p.id) {
-            updates[`posById/${p.id}`] = sanitizePoForDb(p, ts);
-          }
-        });
-        if (Object.keys(updates).length > 0) {
-          await _dbRootRef.update(updates);
+    function applyRemoteSnapshot(remote) {
+      if (!remote || typeof remote !== "object") {
+        if (_firebaseReady) {
+          pushSnapshotToFirebase(true);
         }
-      }
-    }
-
-    function attachGranularListeners() {
-      if (!_firebaseReady || !_dbRootRef || _listenersAttached) return;
-      _listenersAttached = true;
-
-      const posRef = _dbRootRef.child("posById");
-      const machinesRef = _dbRootRef.child("machines");
-      const deletedRef = _dbRootRef.child("deletedPos");
-
-      posRef.on("child_added", snap => {
-        if (upsertLocalPoFromRemote(snap.val(), snap.key)) {
-          saveState();
-          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        }
-      });
-
-      posRef.on("child_changed", snap => {
-        if (upsertLocalPoFromRemote(snap.val(), snap.key)) {
-          saveState();
-          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        }
-      });
-
-      posRef.on("child_removed", snap => {
-        const id = snap.key;
-        if (removeLocalPoFromRemote(id)) {
-          saveState();
-          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        }
-      });
-
-      machinesRef.on("child_added", snap => {
-        if (upsertLocalMachineFromRemote(snap.val(), snap.key)) {
-          saveState();
-          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        }
-      });
-
-      machinesRef.on("child_changed", snap => {
-        if (upsertLocalMachineFromRemote(snap.val(), snap.key)) {
-          saveState();
-          if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        }
-      });
-
-      deletedRef.on("child_added", snap => {
-        const id = snap.key;
-        const ts = Number(snap.val() || nowServerMs());
-        if (!id) return;
-        state.deletedPos = { ...(state.deletedPos || {}), [id]: Math.max(Number(state.deletedPos[id] || 0), ts) };
-        const removed = removeLocalPoFromRemote(id);
-        saveState();
-        if (removed && sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-      });
-
-      deletedRef.on("child_changed", snap => {
-        const id = snap.key;
-        const ts = Number(snap.val() || nowServerMs());
-        if (!id) return;
-        state.deletedPos = { ...(state.deletedPos || {}), [id]: Math.max(Number(state.deletedPos[id] || 0), ts) };
-        const removed = removeLocalPoFromRemote(id);
-        saveState();
-        if (removed && sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-      });
-
-      _dbRootRef.once("value", async snap => {
-        const val = snap.val();
-        if (!val) {
-          await seedInitialRemoteIfEmpty();
-          return;
-        }
-        await migrateLegacyArrayPosIfNeeded(val);
-
-        if (val.deletedPos && typeof val.deletedPos === "object") {
-          Object.entries(val.deletedPos).forEach(([id, ts]) => {
-            state.deletedPos[id] = Math.max(Number(state.deletedPos[id] || 0), Number(ts || 0));
-          });
-        }
-        if (Array.isArray(val.pos)) {
-          val.pos.forEach(p => {
-            if (p && p.id) upsertLocalPoFromRemote(p, p.id);
-          });
-        }
-        if (val.posById && typeof val.posById === "object") {
-          Object.entries(val.posById).forEach(([k, p]) => upsertLocalPoFromRemote(p, k));
-        }
-        if (val.machines && typeof val.machines === "object") {
-          Object.entries(val.machines).forEach(([k, m]) => upsertLocalMachineFromRemote(m, k));
-        }
-        pruneTombstones();
-        saveState();
-        if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-        setSyncBadge("live", "Realtime Sync");
-      });
-    }
-
-    async function seedInitialRemoteIfEmpty() {
-      if (!_firebaseReady || !_dbRootRef) return;
-      try {
-        const ts = getServerTimestampToken();
-        const posById = {};
-        state.pos.forEach(p => {
-          posById[p.id] = sanitizePoForDb(p, ts);
-        });
-        const machinesById = {};
-        state.machines.forEach(m => {
-          machinesById[m.id] = sanitizeMachineForDb(m, ts, m.status === "Sedang Giling");
-        });
-        await _dbRootRef.update({
-          posById,
-          machines: machinesById,
-          lastUpdatedAt: ts
-        });
-      } catch (err) {
-        console.error(err);
-      }
-    }
-
-    async function syncTargetedUpdates(updatesMap, toastMsg = "") {
-      saveState();
-      renderAll(true);
-      if (toastMsg) showToast(toastMsg);
-
-      if (!_firebaseReady || !_dbRootRef) {
-        setSyncBadge("error", "Konfigurasi Belum Lengkap");
         return;
       }
 
+      pruneTombstones();
+      const cloudDeleted = (remote.deletedPos && typeof remote.deletedPos === "object") ? remote.deletedPos : {};
+      const mergedDeleted = { ...state.deletedPos };
+      Object.entries(cloudDeleted).forEach(([id, ts]) => {
+        mergedDeleted[id] = Math.max(Number(mergedDeleted[id] || 0), Number(ts || 0));
+      });
+      state.deletedPos = mergedDeleted;
+
+      const rawCloudPos = normalizeArrayFromDb(remote.pos);
+      const rawCloudMachines = normalizeArrayFromDb(remote.machines);
+      const cloudMachines = rawCloudMachines.length > 0 ? rawCloudMachines : structuredClone(DEFAULT_MACHINES);
+
+      const localMapPos = new Map((state.pos || []).map(p => [p.id, p]));
+      const mergedPos = [];
+      const seenIds = new Set();
+
+      rawCloudPos.forEach(cp => {
+        if (!cp || !cp.id) return;
+        const delAt = Number(mergedDeleted[cp.id] || 0);
+        const lp = localMapPos.get(cp.id);
+        if (delAt > 0 && delAt >= Number(cp.updatedAt || 0)) {
+          return;
+        }
+        if (lp && Number(lp.updatedAt || 0) > Number(cp.updatedAt || 0)) {
+          mergedPos.push(lp);
+        } else {
+          mergedPos.push(cp);
+        }
+        seenIds.add(cp.id);
+      });
+
+      (state.pos || []).forEach(lp => {
+        if (!seenIds.has(lp.id) && !mergedDeleted[lp.id] && Number(lp.updatedAt || 0) > Date.now() - 30000) {
+          mergedPos.unshift(lp);
+        }
+      });
+
+      const localMapMac = new Map((state.machines || []).map(m => [m.id, m]));
+      const mergedMachines = cloudMachines.map(cm => {
+        const lm = localMapMac.get(cm.id);
+        if (lm && Number(lm.updatedAt || 0) > Number(cm.updatedAt || 0)) {
+          return lm;
+        }
+        return cm;
+      });
+
+      state.globalRev = Math.max(Number(state.globalRev || 0), Number(remote.globalRev || 0));
+      state.pos = mergedPos;
+      state.machines = mergedMachines;
+      saveState();
+
+      if (sessionStorage.getItem(AUTH_KEY) === "1") {
+        renderAll(false);
+      }
+      setSyncBadge("live", "Realtime Sync");
+    }
+
+    async function pushSnapshotToFirebase(silent = true) {
+      if (!_firebaseReady || !_dbRef) {
+        setSyncBadge("error", "Konfigurasi Belum Lengkap");
+        return;
+      }
+      pruneTombstones();
+      const ts = Date.now();
+      state.globalRev = Number(state.globalRev || 0) + 1;
+
+      const snapshot = {
+        senderId: TAB_ID,
+        globalRev: state.globalRev,
+        updatedAt: ts,
+        pos: state.pos.map(p => ({ ...p, updatedAt: Number(p.updatedAt || ts) })),
+        machines: state.machines.map(m => ({ ...m, updatedAt: Number(m.updatedAt || ts) })),
+        deletedPos: { ...state.deletedPos }
+      };
+
       try {
         setSyncBadge("syncing", "Menyinkronkan...");
-        await _dbRootRef.update({
-          ...updatesMap,
-          lastUpdatedAt: getServerTimestampToken()
-        });
-        state.pos.forEach(p => { p._pendingSync = false; });
-        state.machines.forEach(m => { m._pendingSync = false; });
-        saveState();
+        await _dbRef.set(snapshot);
         setSyncBadge("live", "Realtime Sync");
+        if (!silent) showToast("Tersinkron realtime");
       } catch (err) {
         console.error(err);
         setSyncBadge("error", "Cek Akses / Koneksi");
@@ -883,31 +718,35 @@
           firebase.initializeApp(FIREBASE_CONFIG);
         }
         const db = firebase.database();
-        _dbRootRef = db.ref(DB_PATH);
+        _dbRef = db.ref(DB_PATH);
         _firebaseReady = true;
-
-        const offsetRef = db.ref(".info/serverTimeOffset");
-        offsetRef.on("value", snap => {
-          _clockOffsetMs = Number(snap.val() || 0);
-        });
 
         const connectedRef = db.ref(".info/connected");
         connectedRef.on("value", snap => {
           if (snap.val() === true) {
             setSyncBadge("live", "Realtime Sync");
-            if (sessionStorage.getItem(AUTH_KEY) === "1") {
-              renderAll(true);
-            }
           } else {
             setSyncBadge("error", "Menghubungkan...");
           }
         });
 
-        attachGranularListeners();
+        _dbRef.on("value", snap => {
+          applyRemoteSnapshot(snap.val());
+        }, err => {
+          console.error(err);
+          setSyncBadge("error", "Koneksi Terputus");
+        });
       } catch (err) {
         console.error(err);
         setSyncBadge("error", "Gagal Inisialisasi");
       }
+    }
+
+    function commitLocalAndSync(toastMsg = "", silentCloud = true) {
+      saveState();
+      renderAll(true);
+      if (toastMsg) showToast(toastMsg);
+      pushSnapshotToFirebase(silentCloud);
     }
 
     function openConfirmModal({ title = "Konfirmasi", message = "Lanjutkan tindakan ini?", okText = "Ya, Lanjutkan", tone = "sky" }) {
@@ -959,7 +798,6 @@
         errEl.classList.add("hidden");
         sessionStorage.setItem(AUTH_KEY, "1");
         syncAuthView();
-        manualRefresh(true);
         showToast("Selamat datang, olahpremixj2!");
       } else {
         errEl.classList.remove("hidden");
@@ -995,21 +833,16 @@
         if (raw) {
           const parsed = JSON.parse(raw);
           if (Array.isArray(parsed.pos)) {
-            parsed.pos = sortPosList(parsed.pos.map((p, idx) => ({
+            parsed.pos = parsed.pos.map(p => ({
               ...p,
               machineName: p.machineName || p.vessel || "",
-              createdAt: Number(p.createdAt || (1700000000000 + idx * 1000)),
-              updatedAt: Number(p.updatedAt || 0),
-              updatedBy: p.updatedBy || "",
-              _pendingSync: false
-            })));
+              updatedAt: Number(p.updatedAt || 0)
+            }));
           }
           if (Array.isArray(parsed.machines)) {
             parsed.machines = parsed.machines.map(m => ({
               ...m,
-              updatedAt: Number(m.updatedAt || 0),
-              updatedBy: m.updatedBy || "",
-              _pendingSync: false
+              updatedAt: Number(m.updatedAt || 0)
             }));
           }
           return {
@@ -1043,7 +876,7 @@
     }
 
     function updateClock() {
-      const now = new Date(nowServerMs());
+      const now = new Date();
       const formatted = now.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) +
         ", " + now.toTimeString().slice(0, 8);
       const clockEl = document.getElementById("clockDisplay");
@@ -1052,7 +885,7 @@
       state.machines.forEach(m => {
         if (m.status === "Sedang Giling" && m.startedAt) {
           const timerEl = document.getElementById(`timer-${m.id}`);
-          if (timerEl) timerEl.textContent = formatDuration(nowServerMs() - Number(m.startedAt));
+          if (timerEl) timerEl.textContent = formatDuration(Date.now() - m.startedAt);
         }
       });
     }
@@ -1158,7 +991,7 @@
                 <div class="flex items-center justify-between gap-2 pt-1">
                   <div class="text-xs font-extrabold text-emerald-700 tabular-nums flex items-center gap-1">
                     <span>⏱</span>
-                    <span id="timer-${m.id}">${formatDuration(nowServerMs() - Number(m.startedAt || nowServerMs()))}</span>
+                    <span id="timer-${m.id}">${formatDuration(Date.now() - (m.startedAt || Date.now()))}</span>
                   </div>
                   <button
                     type="button"
@@ -1186,52 +1019,20 @@
       changeMachineStatus(machineId, newStatus);
     }
 
-    async function changeMachineStatus(machineId, newStatus) {
+    function changeMachineStatus(machineId, newStatus) {
       const m = state.machines.find(x => x.id === machineId);
       if (!m) return;
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
-
+      const ts = Date.now();
       m.status = newStatus;
       if (newStatus === "Sedang Giling" && !m.startedAt) {
-        m.startedAt = localTs;
+        m.startedAt = ts;
       }
       if (newStatus !== "Sedang Giling") {
         m.activePoId = null;
         m.startedAt = null;
       }
-      m.updatedAt = localTs;
-      m.updatedBy = CLIENT_ID;
-      m._pendingSync = true;
-
-      saveState();
-      renderAll(true);
-      showToast(`Status ${machineId} diubah ke ${newStatus}`);
-
-      if (_firebaseReady && _dbRootRef) {
-        try {
-          setSyncBadge("syncing", "Menyinkronkan...");
-          await _dbRootRef.child(`machines/${m.id}`).transaction(curr => {
-            const base = curr && typeof curr === "object" ? curr : sanitizeMachineForDb(m, dbTs, false);
-            return {
-              ...base,
-              id: m.id,
-              label: m.label,
-              status: newStatus,
-              activePoId: newStatus === "Sedang Giling" ? (base.activePoId || null) : null,
-              startedAt: newStatus === "Sedang Giling" ? (base.startedAt || dbTs) : null,
-              updatedAt: dbTs,
-              updatedBy: CLIENT_ID
-            };
-          });
-          m._pendingSync = false;
-          saveState();
-          setSyncBadge("live", "Realtime Sync");
-        } catch (err) {
-          console.error(err);
-          setSyncBadge("error", "Cek Akses / Koneksi");
-        }
-      }
+      m.updatedAt = ts;
+      commitLocalAndSync(`Status ${machineId} diubah ke ${newStatus}`, true);
     }
 
     async function finishMilling(machineId) {
@@ -1247,60 +1048,16 @@
       });
       if (!ok) return;
 
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
-      const targetPoId = po ? po.id : m.activePoId;
-
+      const ts = Date.now();
       if (po) {
         po.stage = "selesai_giling";
-        po.updatedAt = localTs;
-        po.updatedBy = CLIENT_ID;
-        po._pendingSync = true;
+        po.updatedAt = ts;
       }
-
       m.activePoId = null;
       m.startedAt = null;
       m.status = "Tunggu Jadwal";
-      m.updatedAt = localTs;
-      m.updatedBy = CLIENT_ID;
-      m._pendingSync = true;
-
-      saveState();
-      renderAll(true);
-      showToast(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`);
-
-      if (_firebaseReady && _dbRootRef) {
-        try {
-          setSyncBadge("syncing", "Menyinkronkan...");
-          await _dbRootRef.child(`machines/${m.id}`).transaction(curr => {
-            const base = curr && typeof curr === "object" ? curr : sanitizeMachineForDb(m, dbTs, false);
-            return {
-              ...base,
-              id: m.id,
-              label: m.label,
-              status: "Tunggu Jadwal",
-              activePoId: null,
-              startedAt: null,
-              updatedAt: dbTs,
-              updatedBy: CLIENT_ID
-            };
-          });
-          if (targetPoId && po) {
-            await _dbRootRef.child(`posById/${targetPoId}`).update({
-              stage: "selesai_giling",
-              updatedAt: dbTs,
-              updatedBy: CLIENT_ID
-            });
-          }
-          m._pendingSync = false;
-          if (po) po._pendingSync = false;
-          saveState();
-          setSyncBadge("live", "Realtime Sync");
-        } catch (err) {
-          console.error(err);
-          setSyncBadge("error", "Cek Akses / Koneksi");
-        }
-      }
+      m.updatedAt = ts;
+      commitLocalAndSync(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`, true);
     }
 
     function renderKanban() {
@@ -1509,17 +1266,9 @@
       });
       if (!ok) return;
 
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
       po.stage = nextStage;
-      po.updatedAt = localTs;
-      po.updatedBy = CLIENT_ID;
-      po._pendingSync = true;
-
-      syncTargetedUpdates(
-        { [`posById/${po.id}`]: sanitizePoForDb(po, dbTs) },
-        `PO ${po.poNumber} dipindahkan ke ${nextStage.replace("_", " ").toUpperCase()}`
-      );
+      po.updatedAt = Date.now();
+      commitLocalAndSync(`PO ${po.poNumber} dipindahkan ke ${nextStage.replace("_", " ").toUpperCase()}`, true);
     }
 
     async function startMillingOnMachine(poId) {
@@ -1551,71 +1300,16 @@
       });
       if (!ok) return;
 
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
-
+      const ts = Date.now();
       po.targetMachine = machineId;
       po.stage = "sedang_giling";
-      po.updatedAt = localTs;
-      po.updatedBy = CLIENT_ID;
-      po._pendingSync = true;
-
+      po.updatedAt = ts;
       machine.status = "Sedang Giling";
       machine.activePoId = po.id;
-      machine.startedAt = localTs;
-      machine.updatedAt = localTs;
-      machine.updatedBy = CLIENT_ID;
-      machine._pendingSync = true;
+      machine.startedAt = ts;
+      machine.updatedAt = ts;
 
-      saveState();
-      renderAll(true);
-      showToast(`PO ${po.poNumber} masuk giling ke mesin ${machineId}`);
-
-      if (_firebaseReady && _dbRootRef) {
-        try {
-          setSyncBadge("syncing", "Menyinkronkan...");
-          let conflictPo = null;
-          const txRes = await _dbRootRef.child(`machines/${machine.id}`).transaction(curr => {
-            if (curr && curr.status === "Sedang Giling" && curr.activePoId && curr.activePoId !== po.id) {
-              const existingPo = state.pos.find(x => x.id === curr.activePoId);
-              if (!existingPo || existingPo.stage !== "selesai_giling") {
-                conflictPo = existingPo ? existingPo.poNumber : curr.activePoId;
-                return;
-              }
-            }
-            return {
-              id: machine.id,
-              label: machine.label,
-              status: "Sedang Giling",
-              activePoId: po.id,
-              startedAt: dbTs,
-              updatedAt: dbTs,
-              updatedBy: CLIENT_ID
-            };
-          });
-
-          if (!txRes.committed || conflictPo) {
-            setSyncBadge("live", "Realtime Sync");
-            await manualRefresh(true);
-            await openConfirmModal({
-              title: "Mesin Baru Saja Diambil",
-              message: `Mesin ${machineId} baru saja dipakai untuk PO ${conflictPo || "lain"} dari perangkat lain.`,
-              okText: "Mengerti",
-              tone: "rose"
-            });
-            return;
-          }
-
-          await _dbRootRef.child(`posById/${po.id}`).update(sanitizePoForDb(po, dbTs));
-          po._pendingSync = false;
-          machine._pendingSync = false;
-          saveState();
-          setSyncBadge("live", "Realtime Sync");
-        } catch (err) {
-          console.error(err);
-          setSyncBadge("error", "Cek Akses / Koneksi");
-        }
-      }
+      commitLocalAndSync(`PO ${po.poNumber} masuk giling ke mesin ${machineId}`, true);
     }
 
     function openAddModal() {
@@ -1653,8 +1347,7 @@
     function savePoForm(e) {
       e.preventDefault();
       const editId = document.getElementById("editPoId").value;
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
+      const ts = Date.now();
       const payload = {
         poNumber: document.getElementById("inputPoNumber").value.trim(),
         itemName: document.getElementById("inputItemName").value.trim().toUpperCase(),
@@ -1664,41 +1357,23 @@
         stage: document.getElementById("inputStage").value,
         kurangBahan: document.getElementById("inputKurangBahan").checked,
         note: document.getElementById("inputNote").value.trim(),
-        updatedAt: localTs,
-        updatedBy: CLIENT_ID,
-        _pendingSync: true
+        updatedAt: ts
       };
 
-      let targetPo = null;
       let msg = "";
-
       if (editId) {
         const idx = state.pos.findIndex(p => p.id === editId);
-        if (idx !== -1) {
-          targetPo = { ...state.pos[idx], ...payload };
-          state.pos[idx] = targetPo;
-        }
+        if (idx !== -1) state.pos[idx] = { ...state.pos[idx], ...payload };
         msg = `PO ${payload.poNumber} diperbarui`;
       } else {
-        const newId = "po-" + localTs + "-" + Math.random().toString(36).slice(2, 6);
+        const newId = "po-" + ts + "-" + Math.random().toString(36).slice(2, 6);
         if (state.deletedPos && state.deletedPos[newId]) delete state.deletedPos[newId];
-        targetPo = { id: newId, createdAt: localTs, ...payload };
-        state.pos.unshift(targetPo);
-        state.pos = sortPosList(state.pos);
+        state.pos.unshift({ id: newId, ...payload });
         msg = `PO ${payload.poNumber} ditambahkan`;
       }
 
       closePoModal();
-      if (!targetPo) return;
-
-      const updates = {
-        [`posById/${targetPo.id}`]: sanitizePoForDb(targetPo, dbTs)
-      };
-      if (!editId) {
-        updates[`deletedPos/${targetPo.id}`] = null;
-      }
-
-      syncTargetedUpdates(updates, msg);
+      commitLocalAndSync(msg, true);
     }
 
     async function deletePo(poId) {
@@ -1713,92 +1388,37 @@
       });
       if (!ok) return;
 
-      const localTs = nowServerMs();
-      const dbTs = getServerTimestampToken();
-      state.deletedPos = { ...(state.deletedPos || {}), [poId]: localTs };
-
-      const updates = {
-        [`posById/${poId}`]: null,
-        [`pos/${poId}`]: null,
-        [`deletedPos/${poId}`]: dbTs
-      };
+      const ts = Date.now();
+      state.deletedPos = { ...(state.deletedPos || {}), [poId]: ts };
 
       state.machines.forEach(m => {
         if (m.activePoId === poId) {
           m.activePoId = null;
           m.startedAt = null;
           m.status = "Tunggu Jadwal";
-          m.updatedAt = localTs;
-          m.updatedBy = CLIENT_ID;
-          m._pendingSync = true;
-          updates[`machines/${m.id}`] = sanitizeMachineForDb(m, dbTs, false);
+          m.updatedAt = ts;
         }
       });
 
       state.pos = state.pos.filter(p => p.id !== poId);
-      syncTargetedUpdates(updates, `PO ${po.poNumber} dihapus`);
+      commitLocalAndSync(`PO ${po.poNumber} dihapus`, true);
     }
 
-    async function manualRefresh(silent = false) {
+    async function manualRefresh() {
       renderAll(true);
-      if (!_firebaseReady || !_dbRootRef) {
+      if (!_firebaseReady || !_dbRef) {
         setSyncBadge("error", "Konfigurasi Belum Lengkap");
         return;
       }
       try {
-        if (!silent) setSyncBadge("syncing", "Memuat...");
-        const snap = await _dbRootRef.get();
-        const val = snap.val();
-        if (val) {
-          if (val.deletedPos && typeof val.deletedPos === "object") {
-            Object.entries(val.deletedPos).forEach(([id, ts]) => {
-              state.deletedPos[id] = Math.max(Number(state.deletedPos[id] || 0), Number(ts || 0));
-            });
-          }
-          const validIds = new Set();
-          if (val.posById && typeof val.posById === "object") {
-            Object.entries(val.posById).forEach(([k, p]) => {
-              if (p && typeof p === "object") {
-                const id = p.id || k;
-                validIds.add(id);
-                upsertLocalPoFromRemote(p, id);
-              }
-            });
-          } else if (Array.isArray(val.pos)) {
-            val.pos.forEach(p => {
-              if (p && p.id) {
-                validIds.add(p.id);
-                upsertLocalPoFromRemote(p, p.id);
-              }
-            });
-          }
-          state.pos = sortPosList(state.pos.filter(p => validIds.has(p.id) || p._pendingSync));
-
-          if (val.machines && typeof val.machines === "object") {
-            Object.entries(val.machines).forEach(([k, m]) => upsertLocalMachineFromRemote(m, k));
-          }
-          pruneTombstones();
-          saveState();
-        }
-        renderAll(true);
-        setSyncBadge("live", "Realtime Sync");
-        if (!silent) showToast("Data realtime diperbarui");
+        setSyncBadge("syncing", "Memuat...");
+        const snap = await _dbRef.get();
+        applyRemoteSnapshot(snap.val());
+        showToast("Data realtime diperbarui");
       } catch (e) {
         setSyncBadge("error", "Gagal Refresh");
       }
     }
-
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible" && sessionStorage.getItem(AUTH_KEY) === "1") {
-        manualRefresh(true);
-      }
-    });
-
-    window.addEventListener("focus", () => {
-      if (sessionStorage.getItem(AUTH_KEY) === "1") {
-        manualRefresh(true);
-      }
-    });
 
     document.getElementById("searchInput").addEventListener("input", renderKanban);
     document.getElementById("clearSearchBtn").addEventListener("click", () => {
@@ -1807,6 +1427,12 @@
     });
 
     function renderAll(force = false) {
+      const sig = computeDataSignature(state.pos, state.machines);
+      if (!force && sig === _lastRenderedSignature) {
+        updateClock();
+        return;
+      }
+      _lastRenderedSignature = sig;
       renderKPI();
       renderMachines();
       renderKanban();
