@@ -104,7 +104,7 @@
               <span class="bg-amber-500 text-slate-950 text-[11px] font-extrabold px-2 py-0.5 rounded tracking-wide">LIQUID J2</span>
               <span id="syncBadge" class="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[11px] font-bold px-2 py-0.5 rounded-full flex items-center gap-1.5">
                 <span id="syncDot" class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-                <span id="syncLabel">Live Cloud Sync</span>
+                <span id="syncLabel">Turbo Sync</span>
               </span>
               <span class="text-xs text-slate-400 flex items-center gap-1.5">
                 Update: <strong id="clockDisplay" class="text-slate-200 font-medium tabular-nums">--</strong>
@@ -126,10 +126,6 @@
               />
               <button id="clearSearchBtn" type="button" title="Hapus pencarian" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs">✕</button>
             </div>
-
-            <button type="button" onclick="openHistoryModal()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-300 text-xs font-bold px-3 py-2 rounded-lg transition flex items-center gap-1.5 cursor-pointer">
-              <span>📋</span> Riwayat (<span id="historyCountLabel" class="tabular-nums">0</span>)
-            </button>
 
             <button type="button" onclick="manualRefresh()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg transition flex items-center gap-1.5 cursor-pointer">
               <span>↻</span> Refresh
@@ -256,24 +252,6 @@
     </div>
   </div>
 
-  <!-- MODAL RIWAYAT GILING -->
-  <div id="historyModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl overflow-hidden modal-anim">
-      <div class="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between">
-        <h3 class="text-sm font-extrabold tracking-wide">Riwayat Selesai Giling — Siklus 1</h3>
-        <div class="flex items-center gap-2">
-          <button type="button" onclick="exportHistoryCsv()" class="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg cursor-pointer">
-            ⬇ Export CSV
-          </button>
-          <button type="button" onclick="closeHistoryModal()" class="text-slate-400 hover:text-white text-lg leading-none cursor-pointer">&times;</button>
-        </div>
-      </div>
-      <div class="p-5 max-h-[70vh] overflow-y-auto">
-        <div id="historyListContainer" class="space-y-2.5 text-xs"></div>
-      </div>
-    </div>
-  </div>
-
   <!-- MODAL KONFIRMASI SIMPEL & RAPI -->
   <div id="confirmModal" class="hidden fixed inset-0 z-[60] bg-slate-950/60 backdrop-blur-[2px] flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-sm overflow-hidden modal-anim">
@@ -309,17 +287,19 @@
 
   <script>
     const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxZmKTkaAASWl8o7g0sQTzXM3fGP4HPfq_bCnjt2ZzPYmKfUT4zqXR7JPBSE5xR4gI/exec";
-    const FAST_POLL_MS = 1800;
-    const REQUEST_TIMEOUT_MS = 7500;
-    const POST_SETTLE_GRACE_MS = 2600;
+    const FAST_POLL_MS = 1100;
+    const REQUEST_TIMEOUT_MS = 4500;
+    const POST_SETTLE_GRACE_MS = 900;
+    const PULL_STUCK_TIMEOUT_MS = 6500;
     const TOMBSTONE_TTL_MS = 1000 * 60 * 60 * 6;
 
-    const STORAGE_KEY = "liquid_j2_premix_milling_v4";
-    const OUTBOX_KEY = "liquid_j2_premix_outbox_v1";
+    const STORAGE_KEY = "liquid_j2_premix_milling_v5";
+    const OUTBOX_KEY = "liquid_j2_premix_outbox_v2";
     const AUTH_KEY = "liquid_j2_premix_auth_v1";
     const VALID_USER = "olahpremixj2";
     const VALID_PASS = "12345";
-    const CHANNEL_NAME = "liquid_j2_premix_sync_channel";
+    const CHANNEL_NAME = "liquid_j2_premix_sync_channel_v2";
+    const TAB_ID = "tab-" + Math.random().toString(36).slice(2, 9);
 
     const DEFAULT_MACHINES = [
       { id: "LRM01", label: "Roll Mill 01", status: "Tunggu Jadwal", activePoId: null, startedAt: null, updatedAt: 0 },
@@ -333,7 +313,6 @@
       globalRev: 1,
       machines: structuredClone(DEFAULT_MACHINES),
       deletedPos: {},
-      millingHistory: [],
       pos: [
         {
           id: "po-1",
@@ -402,28 +381,53 @@
     let outbox = loadOutbox();
     let _confirmResolver = null;
     let _isPulling = false;
+    let _pullStartedAt = 0;
+    let _activePullPromise = null;
     let _isFlushingOutbox = false;
     let _settleUntil = 0;
     let _lastRenderedSignature = "";
+
+    function applyIncomingPayload(p, source = "local") {
+      if (!p || typeof p !== "object") return;
+      if (p.senderId && p.senderId === TAB_ID) return;
+
+      const incomingRev = Number(p.globalRev || 0);
+      const currentRev = Number(state.globalRev || 0);
+      if (source !== "local" && incomingRev > 0 && incomingRev < currentRev) return;
+
+      if (incomingRev > 0) state.globalRev = Math.max(currentRev, incomingRev);
+      if (Array.isArray(p.pos)) state.pos = p.pos;
+      if (Array.isArray(p.machines)) state.machines = p.machines;
+      if (p.deletedPos && typeof p.deletedPos === "object") {
+        state.deletedPos = { ...state.deletedPos, ...p.deletedPos };
+      }
+
+      _settleUntil = Date.now() + POST_SETTLE_GRACE_MS;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      if (sessionStorage.getItem(AUTH_KEY) === "1") {
+        renderAll(true);
+      }
+    }
 
     const broadcastChan = ("BroadcastChannel" in window) ? new BroadcastChannel(CHANNEL_NAME) : null;
     if (broadcastChan) {
       broadcastChan.onmessage = (ev) => {
         if (ev.data && ev.data.type === "STATE_UPDATED" && ev.data.payload) {
-          const p = ev.data.payload;
-          if (Number(p.globalRev || 0) >= Number(state.globalRev || 0)) {
-            state.globalRev = Number(p.globalRev || state.globalRev);
-            if (Array.isArray(p.pos)) state.pos = p.pos;
-            if (Array.isArray(p.machines)) state.machines = p.machines;
-            if (p.deletedPos && typeof p.deletedPos === "object") state.deletedPos = { ...state.deletedPos, ...p.deletedPos };
-            if (Array.isArray(p.millingHistory)) state.millingHistory = p.millingHistory;
-            _settleUntil = Date.now() + POST_SETTLE_GRACE_MS;
-            saveState();
-            if (sessionStorage.getItem(AUTH_KEY) === "1") renderAll(true);
-          }
+          applyIncomingPayload(ev.data.payload, "broadcast");
         }
       };
     }
+
+    window.addEventListener("storage", (ev) => {
+      if (ev.key === STORAGE_KEY && ev.newValue) {
+        try {
+          const parsed = JSON.parse(ev.newValue);
+          if (parsed && parsed._lastBroadcast && parsed._lastBroadcast.senderId !== TAB_ID) {
+            applyIncomingPayload(parsed._lastBroadcast, "storage");
+          }
+        } catch (e) {}
+      }
+    });
 
     function isCloudConfigured() {
       return Boolean(APPS_SCRIPT_URL && APPS_SCRIPT_URL.startsWith("https://script.google.com/macros/s/"));
@@ -463,7 +467,7 @@
       state.deletedPos = next;
     }
 
-    function computeDataSignature(posArr, machinesArr, histArr) {
+    function computeDataSignature(posArr, machinesArr) {
       const normPos = (posArr || []).map(p => ({
         id: p.id,
         poNumber: p.poNumber,
@@ -482,102 +486,116 @@
         activePoId: m.activePoId || null,
         startedAt: m.startedAt || null
       }));
-      const hLen = Array.isArray(histArr) ? histArr.length : 0;
-      return JSON.stringify({ pos: normPos, machines: normMachines, hLen });
+      return JSON.stringify({ pos: normPos, machines: normMachines });
     }
 
-    function canPullNow() {
-      return isCloudConfigured() && !_isPulling && !_isFlushingOutbox && outbox.length === 0 && Date.now() >= _settleUntil;
+    function canPullNow(force = false) {
+      if (!isCloudConfigured()) return false;
+      if (_isPulling && Date.now() - _pullStartedAt > PULL_STUCK_TIMEOUT_MS) {
+        _isPulling = false;
+      }
+      if (_isPulling) return false;
+      if (_isFlushingOutbox || outbox.length > 0) return false;
+      if (!force && Date.now() < _settleUntil) return false;
+      return true;
     }
 
-    async function pullFromCloud(silent = true) {
-      if (!canPullNow()) return;
+    async function pullFromCloud(silent = true, force = false) {
+      if (!force && _activePullPromise) return _activePullPromise;
+      if (!canPullNow(force)) return;
+
       _isPulling = true;
+      _pullStartedAt = Date.now();
       if (!silent) setSyncBadge("syncing", "Sinkronisasi...");
 
       const reqTime = Date.now();
-      try {
-        const res = await fetchWithTimeout(`${APPS_SCRIPT_URL}?t=${reqTime}`, { method: "GET", cache: "no-store" });
-        const json = await res.json();
+      _activePullPromise = (async () => {
+        try {
+          const res = await fetchWithTimeout(`${APPS_SCRIPT_URL}?t=${reqTime}`, { method: "GET", cache: "no-store" });
+          const json = await res.json();
 
-        if (_isFlushingOutbox || outbox.length > 0 || Date.now() < _settleUntil) return;
+          if (!force && (_isFlushingOutbox || outbox.length > 0 || Date.now() < _settleUntil)) return;
 
-        if (json && json.ok && json.data) {
-          pruneTombstones();
+          if (json && json.ok && json.data) {
+            pruneTombstones();
 
-          const cloudDeleted = (json.data.deletedPos && typeof json.data.deletedPos === "object") ? json.data.deletedPos : {};
-          const mergedDeleted = { ...state.deletedPos };
-          Object.entries(cloudDeleted).forEach(([id, ts]) => {
-            mergedDeleted[id] = Math.max(Number(mergedDeleted[id] || 0), Number(ts || 0));
-          });
-          state.deletedPos = mergedDeleted;
+            const cloudDeleted = (json.data.deletedPos && typeof json.data.deletedPos === "object") ? json.data.deletedPos : {};
+            const mergedDeleted = { ...state.deletedPos };
+            Object.entries(cloudDeleted).forEach(([id, ts]) => {
+              mergedDeleted[id] = Math.max(Number(mergedDeleted[id] || 0), Number(ts || 0));
+            });
+            state.deletedPos = mergedDeleted;
 
-          const rawCloudPos = Array.isArray(json.data.pos) ? json.data.pos : [];
-          const cloudMachines =
-            Array.isArray(json.data.machines) && json.data.machines.length > 0
-              ? json.data.machines
-              : structuredClone(DEFAULT_MACHINES);
-          const cloudHistory = Array.isArray(json.data.millingHistory) ? json.data.millingHistory : (state.millingHistory || []);
+            const rawCloudPos = Array.isArray(json.data.pos) ? json.data.pos : [];
+            const cloudMachines =
+              Array.isArray(json.data.machines) && json.data.machines.length > 0
+                ? json.data.machines
+                : structuredClone(DEFAULT_MACHINES);
 
-          if (rawCloudPos.length === 0 && (!Array.isArray(json.data.machines) || json.data.machines.length === 0) && Object.keys(mergedDeleted).length === 0) {
-            _isPulling = false;
-            enqueueSync(true);
-            return;
-          }
-
-          const localMapPos = new Map((state.pos || []).map(p => [p.id, p]));
-          const mergedPos = [];
-          const seenIds = new Set();
-
-          rawCloudPos.forEach(cp => {
-            const delAt = Number(mergedDeleted[cp.id] || 0);
-            const lp = localMapPos.get(cp.id);
-            if (delAt > 0 && delAt >= Number(cp.updatedAt || 0)) {
+            if (rawCloudPos.length === 0 && (!Array.isArray(json.data.machines) || json.data.machines.length === 0) && Object.keys(mergedDeleted).length === 0) {
+              _isPulling = false;
+              enqueueSync(true);
               return;
             }
-            if (lp && Number(lp.updatedAt || 0) > Number(cp.updatedAt || 0)) {
-              mergedPos.push(lp);
-            } else {
-              mergedPos.push(cp);
-            }
-            seenIds.add(cp.id);
-          });
 
-          (state.pos || []).forEach(lp => {
-            if (!seenIds.has(lp.id) && !mergedDeleted[lp.id] && Number(lp.updatedAt || 0) > Date.now() - 30000) {
-              mergedPos.unshift(lp);
-            }
-          });
+            const localMapPos = new Map((state.pos || []).map(p => [p.id, p]));
+            const mergedPos = [];
+            const seenIds = new Set();
 
-          const localMapMac = new Map((state.machines || []).map(m => [m.id, m]));
-          const mergedMachines = cloudMachines.map(cm => {
-            const lm = localMapMac.get(cm.id);
-            if (lm && Number(lm.updatedAt || 0) > Number(cm.updatedAt || 0)) {
-              return lm;
-            }
-            return cm;
-          });
+            rawCloudPos.forEach(cp => {
+              const delAt = Number(mergedDeleted[cp.id] || 0);
+              const lp = localMapPos.get(cp.id);
+              if (delAt > 0 && delAt >= Number(cp.updatedAt || 0)) {
+                return;
+              }
+              if (lp && Number(lp.updatedAt || 0) > Number(cp.updatedAt || 0)) {
+                mergedPos.push(lp);
+              } else {
+                mergedPos.push(cp);
+              }
+              seenIds.add(cp.id);
+            });
 
-          const nextSig = computeDataSignature(mergedPos, mergedMachines, cloudHistory);
-          if (nextSig !== _lastRenderedSignature) {
-            state.pos = mergedPos;
-            state.machines = mergedMachines;
-            state.millingHistory = cloudHistory;
-            saveState();
-            if (sessionStorage.getItem(AUTH_KEY) === "1") {
-              renderAll(true);
+            (state.pos || []).forEach(lp => {
+              if (!seenIds.has(lp.id) && !mergedDeleted[lp.id] && Number(lp.updatedAt || 0) > Date.now() - 30000) {
+                mergedPos.unshift(lp);
+              }
+            });
+
+            const localMapMac = new Map((state.machines || []).map(m => [m.id, m]));
+            const mergedMachines = cloudMachines.map(cm => {
+              const lm = localMapMac.get(cm.id);
+              if (lm && Number(lm.updatedAt || 0) > Number(cm.updatedAt || 0)) {
+                return lm;
+              }
+              return cm;
+            });
+
+            state.globalRev = Math.max(Number(state.globalRev || 0), Number(json.data.globalRev || 0));
+
+            const nextSig = computeDataSignature(mergedPos, mergedMachines);
+            if (nextSig !== _lastRenderedSignature) {
+              state.pos = mergedPos;
+              state.machines = mergedMachines;
+              saveState();
+              if (sessionStorage.getItem(AUTH_KEY) === "1") {
+                renderAll(true);
+              }
+              if (!silent) showToast("Data terbaru dimuat");
             }
-            if (!silent) showToast("Data terbaru dimuat dari Google Sheets");
+            setSyncBadge("live", "Turbo Sync");
+          } else {
+            setSyncBadge("error", "Cek Akses Sheet");
           }
-          setSyncBadge("live", "Live Cloud Sync");
-        } else {
-          setSyncBadge("error", "Cek Akses Sheet");
+        } catch (err) {
+          if (outbox.length === 0) setSyncBadge("live", "Turbo Sync");
+        } finally {
+          _isPulling = false;
+          _activePullPromise = null;
         }
-      } catch (err) {
-        if (outbox.length === 0) setSyncBadge("live", "Live Cloud Sync");
-      } finally {
-        _isPulling = false;
-      }
+      })();
+
+      return _activePullPromise;
     }
 
     function loadOutbox() {
@@ -603,16 +621,19 @@
       _settleUntil = ts + POST_SETTLE_GRACE_MS;
 
       const snapshot = {
+        senderId: TAB_ID,
         globalRev: state.globalRev,
         pos: state.pos.map(p => ({ ...p, updatedAt: Number(p.updatedAt || ts) })),
         machines: state.machines.map(m => ({ ...m, updatedAt: Number(m.updatedAt || ts) })),
-        deletedPos: { ...state.deletedPos },
-        millingHistory: [...(state.millingHistory || [])]
+        deletedPos: { ...state.deletedPos }
       };
 
       if (broadcastChan) {
         broadcastChan.postMessage({ type: "STATE_UPDATED", payload: snapshot });
       }
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, _lastBroadcast: snapshot }));
+      } catch (e) {}
 
       outbox = [{ id: "job-" + ts, silent, data: snapshot }];
       saveOutbox();
@@ -622,7 +643,7 @@
     async function flushOutbox() {
       if (!isCloudConfigured() || _isFlushingOutbox || outbox.length === 0) return;
       _isFlushingOutbox = true;
-      setSyncBadge("syncing", "Menyimpan...");
+      setSyncBadge("syncing", "Mengirim...");
 
       try {
         while (outbox.length > 0) {
@@ -635,12 +656,12 @@
 
           outbox.shift();
           saveOutbox();
-          _settleUntil = Date.now() + 1400;
-          if (!job.silent) showToast("Tersimpan ke Google Sheets");
+          _settleUntil = Date.now() + 650;
+          if (!job.silent) showToast("Tersinkron ke cloud");
         }
-        setSyncBadge("live", "Live Cloud Sync");
+        setSyncBadge("live", "Turbo Sync");
       } catch (err) {
-        setSyncBadge("error", "Antrean Offline / Retry");
+        setSyncBadge("error", "Retry Sync");
       } finally {
         _isFlushingOutbox = false;
       }
@@ -702,7 +723,7 @@
         errEl.classList.add("hidden");
         sessionStorage.setItem(AUTH_KEY, "1");
         syncAuthView();
-        pullFromCloud(true);
+        pullFromCloud(true, true);
         showToast("Selamat datang, olahpremixj2!");
       } else {
         errEl.classList.remove("hidden");
@@ -729,7 +750,7 @@
       document.getElementById("appWrapper").classList.toggle("hidden", !isLoggedIn);
       if (isLoggedIn) {
         renderAll(true);
-        flushOutbox();
+        flushOutbox().then(() => pullFromCloud(true));
       }
     }
 
@@ -754,8 +775,7 @@
           return {
             ...structuredClone(DEFAULT_STATE),
             ...parsed,
-            deletedPos: (parsed.deletedPos && typeof parsed.deletedPos === "object") ? parsed.deletedPos : {},
-            millingHistory: Array.isArray(parsed.millingHistory) ? parsed.millingHistory : []
+            deletedPos: (parsed.deletedPos && typeof parsed.deletedPos === "object") ? parsed.deletedPos : {}
           };
         }
       } catch (e) { console.warn(e); }
@@ -771,7 +791,7 @@
       el.textContent = msg;
       el.classList.remove("hidden");
       clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 2000);
+      window._toastTimer = setTimeout(() => el.classList.add("hidden"), 1800);
     }
 
     function formatDuration(ms) {
@@ -803,9 +823,6 @@
       const sedangPremix = state.pos.filter(p => p.stage === "sedang_premix").length;
       const selesaiGiling = state.pos.filter(p => p.stage === "selesai_giling").length;
       const kurangBahan = state.pos.filter(p => p.kurangBahan).length;
-
-      const histEl = document.getElementById("historyCountLabel");
-      if (histEl) histEl.textContent = String((state.millingHistory || []).length);
 
       const cards = [
         { key: "ALL", label: "TOTAL PO", value: total, border: "border-slate-700", bg: "bg-slate-800/80", text: "text-white", sub: "text-slate-400" },
@@ -936,30 +953,15 @@
       if (!ok) return;
 
       const ts = Date.now();
-      const durationStr = m.startedAt ? formatDuration(ts - m.startedAt) : "00:00:00";
-
       if (po) {
         po.stage = "selesai_giling";
         po.updatedAt = ts;
-        state.millingHistory = [
-          {
-            id: "hist-" + ts,
-            poNumber: po.poNumber,
-            itemName: po.itemName,
-            batch: po.batch,
-            machineName: po.machineName || "-",
-            millMachine: machineId,
-            duration: durationStr,
-            finishedAt: new Date(ts).toLocaleString("id-ID")
-          },
-          ...(state.millingHistory || [])
-        ].slice(0, 100);
       }
       m.activePoId = null;
       m.startedAt = null;
       m.status = "Tunggu Jadwal";
       m.updatedAt = ts;
-      commitLocalAndSync(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId} (${durationStr})!`, true);
+      commitLocalAndSync(`PO ${po ? po.poNumber : ""} selesai giling di ${machineId}!`, true);
     }
 
     function renderKanban() {
@@ -1264,65 +1266,19 @@
       commitLocalAndSync(`PO ${po.poNumber} dihapus`, true);
     }
 
-    function openHistoryModal() {
-      const list = state.millingHistory || [];
-      const container = document.getElementById("historyListContainer");
-      if (list.length === 0) {
-        container.innerHTML = `<div class="text-center text-slate-400 py-8 italic">Belum ada riwayat giling yang tercatat.</div>`;
-      } else {
-        container.innerHTML = list.map(h => `
-          <div class="border border-slate-200 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
-            <div>
-              <div class="font-extrabold text-slate-900">${h.poNumber} — ${h.itemName}</div>
-              <div class="text-[11px] text-slate-500 mt-0.5">
-                Batch: <strong class="text-slate-700">${h.batch}</strong> · Mesin Olah: <strong class="text-indigo-700">${h.machineName}</strong> · Mesin Giling: <strong class="text-emerald-700">${h.millMachine}</strong>
-              </div>
-            </div>
-            <div class="text-left sm:text-right shrink-0">
-              <div class="font-extrabold text-emerald-700 tabular-nums">⏱ ${h.duration}</div>
-              <div class="text-[10px] text-slate-400">${h.finishedAt}</div>
-            </div>
-          </div>
-        `).join("");
-      }
-      document.getElementById("historyModal").classList.remove("hidden");
-    }
-
-    function closeHistoryModal() {
-      document.getElementById("historyModal").classList.add("hidden");
-    }
-
-    function exportHistoryCsv() {
-      const list = state.millingHistory || [];
-      if (list.length === 0) {
-        showToast("Belum ada riwayat untuk di-export");
-        return;
-      }
-      const header = ["No PO", "Nama Item", "Batch", "Mesin Olah", "Mesin Giling", "Durasi", "Waktu Selesai"];
-      const rows = list.map(h => [h.poNumber, h.itemName, h.batch, h.machineName, h.millMachine, h.duration, h.finishedAt]);
-      const csv = [header, ...rows].map(r => r.map(v => `"${String(v || "").replace(/"/g, '""')}"`).join(",")).join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `riwayat-giling-siklus-1-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
-    }
-
     function manualRefresh() {
       renderAll(true);
       flushOutbox().then(() => {
         _settleUntil = 0;
         _isPulling = false;
-        pullFromCloud(false);
+        pullFromCloud(false, true);
       });
     }
 
     function wakeUpSync() {
       if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
         _isPulling = false;
-        flushOutbox().then(() => pullFromCloud(true));
+        flushOutbox().then(() => pullFromCloud(true, true));
       }
     }
 
@@ -1337,7 +1293,7 @@
     });
 
     function renderAll(force = false) {
-      const sig = computeDataSignature(state.pos, state.machines, state.millingHistory);
+      const sig = computeDataSignature(state.pos, state.machines);
       if (!force && sig === _lastRenderedSignature) {
         updateClock();
         return;
@@ -1350,12 +1306,12 @@
     }
 
     syncAuthView();
-    flushOutbox().then(() => pullFromCloud(true));
+    flushOutbox().then(() => pullFromCloud(true, true));
     setInterval(updateClock, 1000);
     setInterval(() => {
       if (sessionStorage.getItem(AUTH_KEY) === "1" && document.visibilityState === "visible") {
         if (outbox.length > 0) flushOutbox();
-        else pullFromCloud(true);
+        else pullFromCloud(true, false);
       }
     }, FAST_POLL_MS);
   </script>
