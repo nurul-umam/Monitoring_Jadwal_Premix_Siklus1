@@ -197,8 +197,8 @@
             <input id="inputPoNumber" required type="text" placeholder="210000068xxx" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500 font-semibold" />
           </div>
           <div>
-            <label class="block text-xs font-bold text-slate-600 mb-1">Batch Size (Kg) *</label>
-            <input id="inputBatch" required type="text" placeholder="1.000 Kg" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500" />
+            <label class="block text-xs font-bold text-slate-600 mb-1">Besar Batch (kg) *</label>
+            <input id="inputBatch" required type="text" placeholder="1.000 kg" class="w-full border border-slate-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-sky-500" />
           </div>
         </div>
 
@@ -368,7 +368,7 @@
           id: "po-1",
           poNumber: "210000067911",
           itemName: "OMG COVERLAST LIQUID FNDTN 31W",
-          batch: "1.000 Kg",
+          batch: "1.000 kg",
           machineName: "LVL08",
           targetMachine: "LBM02",
           stage: "sedang_giling",
@@ -380,7 +380,7 @@
           id: "po-2",
           poNumber: "210000066902",
           itemName: "WD LIGHTENING FRESH BB TINT 02",
-          batch: "1.000 Kg",
+          batch: "1.000 kg",
           machineName: "LVL02",
           targetMachine: "LRM01",
           stage: "sedang_timbang",
@@ -392,7 +392,7 @@
           id: "po-3",
           poNumber: "210000067157",
           itemName: "OMG ULTIMATE POWER CSHN 32W",
-          batch: "500 Kg",
+          batch: "500 kg",
           machineName: "LVL05",
           targetMachine: "LBM01",
           stage: "belum_premix",
@@ -404,7 +404,7 @@
           id: "po-4",
           poNumber: "210000067683",
           itemName: "EM DAILY MATTE CSHN",
-          batch: "30 Kg",
+          batch: "30 kg",
           machineName: "LVL26",
           targetMachine: "LRM02",
           stage: "sedang_premix",
@@ -416,7 +416,7 @@
           id: "po-5",
           poNumber: "210000067840",
           itemName: "WD COLORFIT VELVET MATTE FNDTN",
-          batch: "750 Kg",
+          batch: "750 kg",
           machineName: "LVL12",
           targetMachine: "LBM01",
           stage: "sudah_premix",
@@ -433,6 +433,36 @@
     let _dbRef = null;
     let _firebaseReady = false;
     let _openDropdownId = null;
+
+    function formatBatchDisplay(rawBatch) {
+      if (rawBatch === null || rawBatch === undefined) return "-";
+      const str = String(rawBatch).trim();
+      if (!str) return "-";
+
+      const numericMatch = str.match(/-?\d+(?:[.,]\d+)?/);
+      if (!numericMatch) {
+        return /kg$/i.test(str) ? str : `${str} kg`;
+      }
+
+      let cleanNumStr = numericMatch[0];
+      if (/^\d{1,3}(\.\d{3})+$/.test(cleanNumStr)) {
+        cleanNumStr = cleanNumStr.replace(/\./g, "");
+      } else if (/^\d{1,3}(,\d{3})+$/.test(cleanNumStr)) {
+        cleanNumStr = cleanNumStr.replace(/,/g, "");
+      } else {
+        cleanNumStr = cleanNumStr.replace(",", ".");
+      }
+
+      const num = Number(cleanNumStr);
+      if (Number.isNaN(num)) {
+        return /kg$/i.test(str) ? str : `${str} kg`;
+      }
+
+      const formattedNum = num.toLocaleString("id-ID", {
+        maximumFractionDigits: 2
+      });
+      return `${formattedNum} kg`;
+    }
 
     function closeAllCustomDropdowns(exceptId = null) {
       document.querySelectorAll("[data-custom-menu]").forEach(menu => {
@@ -1190,7 +1220,7 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2 text-[11px] mb-2.5">
-            <span class="text-slate-500">Batch: <strong class="text-slate-800">${po.batch}</strong></span>
+            <span class="text-slate-500">Besar Batch : <strong class="text-slate-800">${formatBatchDisplay(po.batch)}</strong></span>
             <span class="bg-amber-50 text-amber-800 border border-amber-200 font-bold px-1.5 py-0.5 rounded text-[10px]">
               ◎ ${po.targetMachine}
             </span>
@@ -1321,7 +1351,7 @@
       const payload = {
         poNumber: document.getElementById("inputPoNumber").value.trim(),
         itemName: document.getElementById("inputItemName").value.trim().toUpperCase(),
-        batch: document.getElementById("inputBatch").value.trim(),
+        batch: formatBatchDisplay(document.getElementById("inputBatch").value.trim()),
         machineName: document.getElementById("inputMachineName").value.trim(),
         targetMachine: document.getElementById("inputTargetMachine").value,
         stage: document.getElementById("inputStage").value,
